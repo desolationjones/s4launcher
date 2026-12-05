@@ -3,7 +3,8 @@
 #   toolchain/sonobus/bundle.sh OUTDIR
 # OUTDIR/bin: sonobus, Xvfb (patched to find xkbcomp in /tmp/sbx), xkbcomp; OUTDIR/lib: their libraries (and the
 # X libraries of sonobus-view),
-# except those the S-4 has and must be its own (C runtime, ALSA, JACK); OUTDIR/share/xkb: keyboard data.
+# except those the S-4 has and must be its own (C runtime, ALSA, JACK); OUTDIR/share/xkb: keyboard data;
+# OUTDIR/share/licenses: the license file of each Debian package bundled.
 # Runs inside the sonobus-build image; SonoBus itself must be built first (third_party/sonobus/build-s4).
 set -e
 OUT=$1
@@ -28,5 +29,11 @@ for x in $extra; do ldd "/usr/lib/aarch64-linux-gnu/$x" | awk '/=> \// { print $
 sort -u /tmp/libs | while read -r l; do
   basename "$l" | grep -Eq "$skip" && continue
   cp -L "$l" "$OUT/lib/"
+done
+# the license files of every Debian package bundled (SonoBus's own is copied by apps/sonobus/build.sh)
+mkdir -p "$OUT/share/licenses"
+{ for f in /usr/bin/Xvfb /usr/bin/xkbcomp /usr/share/X11/xkb; do echo "$f"; done; ls -d "$OUT"/lib/* | sed 's|.*/|/usr/lib/aarch64-linux-gnu/|'; } |
+  while read -r f; do dpkg -S "$f" 2>/dev/null | head -n 1 | cut -d: -f1; done | sort -u | while read -r pkg; do
+  [ -f "/usr/share/doc/$pkg/copyright" ] && cp "/usr/share/doc/$pkg/copyright" "$OUT/share/licenses/$pkg"
 done
 du -sh "$OUT"

@@ -328,3 +328,16 @@ keyboard into XTest input; `sonobus-ctl` starts and stops SonoBus, which keeps r
 
 Audio Routing on this branch has no SonoBus rows (they were removed with 1.2.1), so SonoBus connects itself to the
 S-4's input and output jacks.
+
+## License
+
+MIT (see `LICENSE`). Torso and S-4 are names of Torso Electronics, used here only to say which device this is for.
+The Launcher runs alongside the S-4's own software but contains none of it.
+
+**SonoBus (this branch only).** SonoBus is not part of this repository and not covered by its MIT license.
+`apps/sonobus/build.sh` downloads its source (https://github.com/sonosaurus/sonobus, GPLv3, which includes the JUCE
+framework under its GPLv3 option). The built SonoBus package also contains Debian's Xvfb, `xkbcomp`, keyboard data
+and libraries, each under its own license (MIT/X11 and other permissive licenses, LGPL); `bundle.sh` copies their
+license files into `share/licenses/`, and SonoBus's into `LICENSE-SonoBus`. Anyone who shares a built package must
+follow those licenses; in particular, GPLv3 requires offering SonoBus's source code with it. The code written here
+for it (`sonobus-view`, `sonobus-ctl`, the build scripts) is MIT like the rest.
