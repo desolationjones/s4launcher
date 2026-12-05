@@ -1,0 +1,11 @@
+#!/bin/sh
+# Run a command inside the build container with the repo mounted at /src.
+#   toolchain/dbuild sh -c 'cmake -S . -B build/launcher -G Ninja && ninja -C build/launcher'
+# Builds the image on first use. Requires a running Docker (e.g. `colima start`).
+set -e
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+IMAGE=s4launcher-build:trixie
+if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+  docker build -t "$IMAGE" "$ROOT/toolchain"
+fi
+exec docker run --rm -i -v "$ROOT":/src -w /src -u "$(id -u):$(id -g)" "$IMAGE" "$@"

@@ -1,0 +1,7 @@
+.DS_Store
+build/
+dist/
+# local files with real Wi-Fi details, ssh keys and host keys
+*.local
+*.local.*
+authorized_keys

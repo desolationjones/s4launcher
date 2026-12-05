@@ -1,0 +1,264 @@
+#!/bin/sh
+# launcher-pkg: install and remove Launcher app packages on the S-4.
+#
+#   launcher-pkg install PACKAGE     PACKAGE = a directory with app.sh, a single-file .sh installer,
+#                                    or a .tar.gz with app.sh at its root
+#   launcher-pkg remove ID [LIB...]  remove an app, then the listed libraries if nothing else needs them
+#   launcher-pkg stop-current        run the stop command of the app the Launcher last started
+#   launcher-pkg list                installed packages
+#
+# Requirements missing on the device are looked for next to PACKAGE and in $LAUNCHER_PKG_PATH
+# (colon-separated directories). The format is described in docs/app-format.md.
+
+ROOT=${LAUNCHER_ROOT:-/opt/launcher}
+APPS=$ROOT/apps
+LOG=$ROOT/log/launcher.log
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH
+mkdir -p "$APPS" "$ROOT/log" "$ROOT/data"
+
+say() { echo "$*"; echo "$(date '+%Y-%m-%d %H:%M:%S') pkg: $*" >>"$LOG"; }
+die() { say "ERROR: $*"; exit 1; }
+
+# mf FILE KEY: value of "# KEY: value" inside the "# === LAUNCHER APP ===" header block
+mf() {
+  awk -v key="$2" '
+    /^# === LAUNCHER APP ===/ { inb = 1; next }
+    inb && /^# === END ===/ { exit }
+    inb && !/^#/ { exit }
+    inb {
+      line = $0; sub(/^#[ \t]*/, "", line)
+      n = index(line, ":"); if (n == 0) next
+      k = substr(line, 1, n - 1); gsub(/[ \t]+$/, "", k)
+      if (k == key) { v = substr(line, n + 1); gsub(/^[ \t]+|[ \t\r]+$/, "", v); print v; exit }
+    }' "$1" 2>/dev/null
+}
+
+# vercmp A B: prints -1, 0 or 1
+vercmp() {
+  awk -v a="$1" -v b="$2" 'BEGIN {
+    na = split(a, x, "."); nb = split(b, y, "."); n = na > nb ? na : nb
+    for (i = 1; i <= n; i++) { p = x[i] + 0; q = y[i] + 0
+      if (p < q) { print -1; exit } if (p > q) { print 1; exit } }
+    print 0 }'
+}
+
+installed_version() { [ -f "$APPS/$1/app.sh" ] && mf "$APPS/$1/app.sh" version; }
+
+# requirement list: "a>=1.0, b" -> lines "a 1.0" / "b "
+reqs() { echo "$1" | tr ',' '\n' | sed 's/^[ \t]*//; s/[ \t]*$//' | grep -v '^$' | sed 's/>=/ /'; }
+
+TMPS=""
+cleanup() { for t in $TMPS; do rm -rf "$t"; done; }
+trap cleanup EXIT
+
+# stage PACKAGE: sets STAGE to a directory holding app.sh and the package's files
+stage() {
+  if [ -d "$1" ]; then
+    STAGE=$1
+  else
+    STAGE=$(mktemp -d /tmp/launcher-pkg.XXXXXX) || die "cannot create a temp directory"
+    TMPS="$TMPS $STAGE"
+    case "$1" in
+      *.tar.gz|*.tgz) gunzip -c "$1" | tar -xf - -C "$STAGE" || die "cannot unpack $1" ;;  # busybox tar has no -z
+      *.sh) cp "$1" "$STAGE/app.sh" || die "cannot copy $1" ;;
+      *) die "unknown package type: $1" ;;
+    esac
+  fi
+  [ -f "$STAGE/app.sh" ] || die "$1 has no app.sh"
+}
+
+# find_pkg ID MINVERSION DIRS...: prints the newest package for ID in DIRS
+find_pkg() {
+  want=$1; min=$2; shift 2
+  best=""; bestv=""
+  for d in "$@"; do
+    [ -d "$d" ] || continue
+    for p in "$d"/*; do
+      if [ -d "$p" ]; then f="$p/app.sh"
+      else case "$p" in *.sh) f="$p" ;; *) continue ;; esac; fi
+      [ -f "$f" ] || continue
+      [ "$(mf "$f" id)" = "$want" ] || continue
+      v=$(mf "$f" version)
+      [ -n "$min" ] && [ "$(vercmp "$v" "$min")" -lt 0 ] && continue
+      if [ -z "$best" ] || [ "$(vercmp "$v" "$bestv")" -gt 0 ]; then best=$p; bestv=$v; fi
+    done
+  done
+  echo "$best"
+}
+
+service_owner() {  # prints the id of the installed package that lists service $1
+  for a in "$APPS"/*/app.sh; do
+    [ -f "$a" ] || continue
+    for s in $(mf "$a" services | tr ',' ' '); do
+      [ "$s" = "$1" ] && { mf "$a" id; return; }
+    done
+  done
+}
+
+mark_exec() {  # files copied from FAT drives or archives may lack +x: scripts and ELF binaries get it
+  chmod -R a+rX "$1"
+  find "$1" -type f | while read -r f; do
+    case "$(head -c 4 "$f" | od -An -c | tr -d ' \n')" in '#!'* | '177ELF'*) chmod 755 "$f" ;; esac
+  done
+}
+
+run_hook() {  # run_hook DIR ID CMD: runs CMD in DIR with the app environment
+  [ -n "$3" ] || return 0
+  ( cd "$1" && APP_DIR="$1" APP_ID="$2" APP_DATA="$ROOT/data/$2" LAUNCHER_ROOT="$ROOT" OLD_VERSION="$OLD" \
+      sh -c "$3" ) >>"$LOG" 2>&1
+}
+
+DEPTH=0
+install_pkg() {
+  src=$1
+  stage "$src"
+  s=$STAGE
+  id=$(mf "$s/app.sh" id); ver=$(mf "$s/app.sh" version); name=$(mf "$s/app.sh" name)
+  [ -n "$id" ] && [ -n "$ver" ] && [ -n "$name" ] || die "$src: the app.sh header needs id, name and version"
+  echo "$id" | grep -q '^[a-z0-9][a-z0-9._-]*$' || die "$src: bad id '$id'"
+  OLD=$(installed_version "$id")
+  if [ -n "$OLD" ] && [ "$(vercmp "$ver" "$OLD")" -lt 0 ] && [ "$LAUNCHER_PKG_DOWNGRADE" != 1 ]; then
+    die "$name $OLD is installed; not downgrading to $ver"
+  fi
+
+  # requirements
+  srcdir=$(cd "$(dirname "$src")" && pwd)
+  dirs="$srcdir:$LAUNCHER_PKG_PATH"; oldifs=$IFS; IFS=:; set -- $dirs; IFS=$oldifs
+  for r in $(reqs "$(mf "$s/app.sh" requires)" | tr ' ' '='); do
+    rid=${r%%=*}; rmin=${r#*=}; [ "$rmin" = "$r" ] && rmin=""
+    if [ "$rid" = launcher ]; then
+      lv=$(cat "$ROOT/VERSION" 2>/dev/null)
+      [ -z "$rmin" ] || [ "$(vercmp "$lv" "$rmin")" -ge 0 ] || die "$name needs Launcher $rmin (installed: ${lv:-none})"
+      continue
+    fi
+    have=$(installed_version "$rid")
+    if [ -n "$have" ] && { [ -z "$rmin" ] || [ "$(vercmp "$have" "$rmin")" -ge 0 ]; }; then continue; fi
+    p=$(find_pkg "$rid" "$rmin" "$@")
+    [ -n "$p" ] || die "$name needs $rid${rmin:+ >= $rmin}, which is not installed or on the USB drive"
+    [ $DEPTH -lt 5 ] || die "requirement chain too deep at $rid"
+    say "$name needs $rid${rmin:+ >= $rmin}: installing it first"
+    DEPTH=$((DEPTH + 1))
+    ( install_pkg "$p" ) || die "could not install requirement $rid"
+    DEPTH=$((DEPTH - 1))
+  done
+
+  say "installing $name $ver${OLD:+ (replacing $OLD)} from $src"
+  new="$APPS/.$id.new"; old="$APPS/.$id.old"; dest="$APPS/$id"
+  rm -rf "$new" "$old"
+  mkdir -p "$new" && cp -a "$s/." "$new/" || { rm -rf "$new"; die "copy failed (disk full?)"; }
+  rm -f "$new/FORCE"
+  mark_exec "$new"
+
+  # online package: fetch and unpack the payload
+  url=$(mf "$s/app.sh" source)
+  if [ -n "$url" ]; then
+    say "downloading $url"
+    wget -q -T 30 -O "$new/.payload" "$url" || { rm -rf "$new"; die "download failed: $url"; }
+    sum=$(mf "$s/app.sh" sha256)
+    if [ -n "$sum" ]; then
+      got=$(sha256sum "$new/.payload" | cut -d' ' -f1)
+      [ "$got" = "$sum" ] || { rm -rf "$new"; die "checksum mismatch for $url"; }
+    fi
+    gunzip -c "$new/.payload" | tar -xf - -C "$new" || { rm -rf "$new"; die "cannot unpack the download"; }
+    rm -f "$new/.payload"
+    mark_exec "$new"
+  fi
+
+  # services of the old version stop while files are replaced
+  if [ -n "$OLD" ]; then
+    for sv in $(mf "$dest/app.sh" services | tr ',' ' '); do
+      [ -x "/etc/init.d/$sv" ] && "/etc/init.d/$sv" stop >>"$LOG" 2>&1
+    done
+    mv "$dest" "$old" || { rm -rf "$new"; die "cannot move the old version aside"; }
+  fi
+  mv "$new" "$dest" || die "cannot move $id into place"
+  mkdir -p "$ROOT/data/$id"
+
+  if ! run_hook "$dest" "$id" "$(mf "$dest/app.sh" install)"; then
+    say "install step failed; see $LOG"
+    rm -rf "$dest"
+    [ -d "$old" ] && mv "$old" "$dest" && say "kept $name $OLD"
+    die "could not install $name $ver"
+  fi
+
+  for sv in $(mf "$dest/app.sh" services | tr ',' ' '); do
+    echo "$sv" | grep -q '^S[0-9][0-9][A-Za-z0-9._-]*$' || { say "warning: service name '$sv' is not S##name; skipped"; continue; }
+    [ -f "$dest/init.d/$sv" ] || { say "warning: $dest/init.d/$sv missing; skipped"; continue; }
+    owner=$(service_owner "$sv")
+    if [ -f "/etc/init.d/$sv" ] && [ "$owner" != "$id" ]; then
+      say "warning: /etc/init.d/$sv already exists and isn't from $name; skipped"; continue
+    fi
+    cp "$dest/init.d/$sv" "/etc/init.d/$sv" && chmod 755 "/etc/init.d/$sv"
+    "/etc/init.d/$sv" start >>"$LOG" 2>&1 </dev/null && say "service $sv started" || say "warning: service $sv did not start"
+  done
+  # services the new version dropped
+  if [ -d "$old" ]; then
+    for sv in $(mf "$old/app.sh" services | tr ',' ' '); do
+      case ",$(mf "$dest/app.sh" services | tr -d ' ')," in *",$sv,"*) ;; *) rm -f "/etc/init.d/$sv"; say "removed service $sv" ;; esac
+    done
+  fi
+  rm -rf "$old"
+  sync
+  say "OK: $name $ver installed"
+}
+
+remove_one() {
+  id=$1
+  a="$APPS/$id/app.sh"
+  [ -f "$a" ] || die "$id is not installed"
+  name=$(mf "$a" name)
+  case "$(mf "$a" system)" in yes|1|true) die "$name is part of the Launcher and can't be removed" ;; esac
+  say "removing $name $(mf "$a" version)"
+  [ "$(cat /var/run/launcher.app 2>/dev/null)" = "$id" ] && run_hook "$APPS/$id" "$id" "$(mf "$a" stop)"
+  for sv in $(mf "$a" services | tr ',' ' '); do
+    [ -x "/etc/init.d/$sv" ] && "/etc/init.d/$sv" stop >>"$LOG" 2>&1
+    rm -f "/etc/init.d/$sv" && say "removed service $sv"
+  done
+  OLD=""
+  run_hook "$APPS/$id" "$id" "$(mf "$a" uninstall)" || say "warning: the uninstall step of $name failed (continuing)"
+  rm -rf "$APPS/$id" "$ROOT/data/$id"
+  sync
+  say "OK: $name removed"
+}
+
+needed_by() {  # prints names of installed packages that require $1
+  for a in "$APPS"/*/app.sh; do
+    [ -f "$a" ] || continue
+    for r in $(reqs "$(mf "$a" requires)" | cut -d' ' -f1); do
+      [ "$r" = "$1" ] && mf "$a" name
+    done
+  done
+}
+
+case "$1" in
+  install)
+    [ -n "$2" ] || die "usage: launcher-pkg install PACKAGE"
+    [ -e "$2" ] || die "$2 not found"
+    install_pkg "$2"
+    ;;
+  remove)
+    [ -n "$2" ] || die "usage: launcher-pkg remove ID [LIB...]"
+    remove_one "$2"
+    shift 2
+    for lib in "$@"; do
+      users=$(needed_by "$lib" | tr '\n' ',' | sed 's/,$//; s/,/, /g')
+      if [ -n "$users" ]; then say "kept $lib (needed by $users)"; else ( remove_one "$lib" ); fi
+    done
+    ;;
+  stop-current)
+    id=$(cat /var/run/launcher.app 2>/dev/null)
+    [ -n "$id" ] && [ -f "$APPS/$id/app.sh" ] || exit 0
+    OLD=""
+    run_hook "$APPS/$id" "$id" "$(mf "$APPS/$id/app.sh" stop)"
+    rm -f /var/run/launcher.app
+    ;;
+  list)
+    for a in "$APPS"/*/app.sh; do
+      [ -f "$a" ] && printf '%-16s %-10s %-8s %s\n' "$(mf "$a" id)" "$(mf "$a" version)" "$(mf "$a" type)" "$(mf "$a" name)"
+    done
+    ;;
+  *)
+    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+    exit 2
+    ;;
+esac

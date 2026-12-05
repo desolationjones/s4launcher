@@ -1,0 +1,22 @@
+#!/bin/sh
+# Check that an aarch64 binary only needs libraries and symbol versions present on the S-4.
+#   toolchain/check-compat build/foo [host]      (extra ssh options: SSH_OPTS="-o ...")
+set -e
+BIN=$1; HOST=${2:-buildroot.local}
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+[ -f "$BIN" ] || { echo "usage: $0 <binary> [host]"; exit 2; }
+NEED=$("$ROOT/toolchain/dbuild" readelf -dW "$BIN" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')
+VERS=$("$ROOT/toolchain/dbuild" readelf -VW "$BIN" | grep -oE '(GLIBC|GLIBCXX|CXXABI|GCC)_[0-9.]+' | sort -u)
+fail=0
+for lib in $NEED; do
+  if ssh $SSH_OPTS -o BatchMode=yes root@"$HOST" "ls /lib/$lib /usr/lib/$lib >/dev/null 2>&1 || ls /lib/$lib >/dev/null 2>&1 || ls /usr/lib/$lib >/dev/null 2>&1"; then
+    echo "ok   lib  $lib"
+  else
+    echo "MISSING lib $lib"; fail=1
+  fi
+done
+AVAIL=$(ssh $SSH_OPTS -o BatchMode=yes root@"$HOST" 'for f in /lib/libc.so.6 /lib/libm.so.6 /usr/lib/libstdc++.so.6 /lib/libgcc_s.so.1 /usr/lib/libgcc_s.so.1; do [ -e $f ] && grep -aoE "(GLIBC|GLIBCXX|CXXABI|GCC)_[0-9.]+" $f; done | sort -u')
+for v in $VERS; do
+  if echo "$AVAIL" | grep -qx "$v"; then echo "ok   ver  $v"; else echo "MISSING ver $v"; fail=1; fi
+done
+[ $fail = 0 ] && echo "compatible with $HOST" || { echo "NOT compatible with $HOST"; exit 1; }

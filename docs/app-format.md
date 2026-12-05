@@ -1,0 +1,137 @@
+# Launcher app packages
+
+An app (or a library it needs) is described by a header block at the top of a shell script named `app.sh`. The
+Launcher reads the header to list the app. `launcher-pkg` reads it to install, update and remove the app.
+
+## The header
+
+```sh
+#!/bin/sh
+# === LAUNCHER APP ===
+# id: audio-routing
+# name: Audio Routing
+# version: 1.2.0
+# description: Reorder the S-4's USB audio channels.
+# author: Someone
+# exec: ./audio-routing
+# mode: foreground
+# requires: launcher>=1.0.0, jack-tools>=0.2
+# services: S31audio-routing
+# install: sh app.sh install
+# uninstall: sh app.sh uninstall
+# === END ===
+```
+
+The block starts at `# === LAUNCHER APP ===` and ends at `# === END ===` or at the first line that doesn't start with
+`#`. Each line has the form `# key: value`. If a key is unknown, the Launcher ignores it, so newer fields don't break
+older Launchers.
+
+| Key | Required | Meaning |
+|---|---|---|
+| `id` | yes | Unique name: `a-z 0-9 - _ .`. It is also the install folder: `/opt/launcher/apps/<id>/` |
+| `name` | yes | Shown in the list |
+| `version` | yes | Dotted numbers (`1.2.0`). A higher version on USB shows a green update dot |
+| `type` | | `app` (default) or `library`. Libraries are hidden from the list. They are installed for apps that need them and appear under Options › Installed libraries |
+| `description` | | One line, shown under the list. Repeated `description:` lines are joined |
+| `exec` | apps | A shell command that starts the app. It runs in the app's folder. See *Running* below |
+| `mode` | | `foreground` (default): the Launcher waits and comes back when the app exits. `background`: the command starts the app and returns, and the Launcher exits (like the S-4 factory app) |
+| `stop` | | A command that stops a `background` app. `/etc/init.d/S30s4 stop` runs it, which also happens when a USB installer is run |
+| `requires` | | A comma-separated list of `id` or `id>=version`. `launcher>=X` requires a Launcher version. A missing requirement is installed first from the same folder or from any USB `apps/` folder |
+| `services` | | Init scripts the package adds to boot, each named `S##name`. Each file must be in the package as `init.d/S##name`. It is copied to `/etc/init.d/` and started on install, then stopped and deleted on removal. The list appears under Options › Boot services |
+| `install` | | A command run after the files are in place. If it fails, the install is undone and the previous version is kept |
+| `uninstall` | | A command run before the files are deleted. It must undo anything `install` changed outside the app folder |
+| `source` | | A URL of a `.tar.gz` that is downloaded and unpacked into the app folder at install (online installer) |
+| `sha256` | | The checksum of the `source` download |
+| `size`, `homepage` | | Informational |
+| `action` | | Repeatable. Something other tools (the Hotkeys app) can trigger: `id \| Label \| command \| running\|always`. The command runs in the app folder with the variables below. `running`: only while this app is the one the Launcher started; `always` (default): any time. Keep ids stable: hotkeys refer to `APPID:ACTIONID` |
+| `system` | | `yes` only for the built-in S-4 (factory) entry: always listed first, and can't be removed |
+
+## Package forms
+
+| Form | What it is | Good for |
+|---|---|---|
+| **Folder** `apps/<id>/` with `app.sh` + files | The full package. Everything is copied to `/opt/launcher/apps/<id>/` | Apps with binaries. This is the normal case and works without Wi-Fi |
+| **Archive** `apps/<id>.tar.gz` with `app.sh` at its root | The same files in one archive | Downloads and sharing |
+| **Single script** `apps/<id>.sh` | `app.sh` is the whole package. It can do its own work in `install:` (for example `sh app.sh install`) | Small tools, and installers that only change settings |
+| **Online installer**: a single script or small folder with `source:` | The header comes from the script, and the payload is downloaded at install. `sha256:` guards the download | Large payloads, and the future app server. Needs Wi-Fi at install time |
+
+Only a higher version is offered as an update. To take an app back to older code, publish that code with a new,
+higher version number (Audio Routing 1.2.1 is 1.1.1's code).
+
+For the apps in this repository, `tools/make-app.sh ID` builds the app and assembles its folder package in
+`dist/apps/ID/` (`app.sh`, `init.d/`, its `*.sh` and `*-ctl` scripts and its binaries; an app with its own
+`build.sh` builds itself into that folder).
+
+Lightweight (online) and full packages work the same way after install: both end up as a folder with `app.sh`. Full
+packages are the default because they work on a fresh S-4 with no Wi-Fi. An app server can serve both forms; the
+Launcher would just treat it as another place to scan, like a USB drive.
+
+## Running
+
+The Launcher starts `exec` with `/bin/sh -c`, in the app folder, with these variables:
+
+| Variable | Value |
+|---|---|
+| `APP_DIR` | `/opt/launcher/apps/<id>` (replaced on update) |
+| `APP_DATA` | `/opt/launcher/data/<id>`. Settings and user data go here. It survives updates and is deleted on removal |
+| `APP_ID` | the id |
+| `LAUNCHER_ROOT` | `/opt/launcher` |
+
+The `install:` and `uninstall:` commands get the same variables, plus `OLD_VERSION` (empty on a first install).
+Hook output goes to `/opt/launcher/log/launcher.log`.
+
+A foreground app owns the display, front panel, LEDs and USB keyboards while it runs. The Launcher releases them
+before it starts the app and takes them back afterwards. If the app exits with a status other than 0, the Launcher
+shows an error. C++ apps can use the Launcher's `s4ui` library (`launcher/lib`: display, canvas and text, panel, USB
+keyboard, footer labels, dialogs, on-screen keyboard), as Wireless Setup and Terminal do. Apps should follow the
+footer convention: TRIANGLE / SQUARE / HEXAGON / CIRCLE labels at the bottom, with MOD showing alternate functions.
+
+**Messages and questions** from scripts and actions go through `/opt/launcher/bin/s4-overlay` (`toast`, `prompt`; see
+the Launcher README). They appear over whatever app is in front, including the S-4 app when the hook is enabled.
+`prompt` exits 3 if nobody could answer (no app reads the panel), so have a safe default.
+
+When copying, `launcher-pkg` makes scripts (`#!`) and ELF binaries executable, so files from FAT drives work.
+
+## Code inside the S-4 app
+
+From Launcher 1.3.0 the S-4 (factory) entry preloads every `/opt/launcher/hooks/*.so` into the S-4 app (together
+with `lib/libs4hook.so` when the Hotkeys app has turned that on). An app adds a library by linking it there in
+`install:` and removes the link in `uninstall:`, and declares `requires: launcher>=1.3.0`:
+
+```sh
+  install)   mkdir -p "$LAUNCHER_ROOT/hooks"; ln -sf "$APP_DIR/libmine.so" "$LAUNCHER_ROOT/hooks/libmine.so" ;;
+  uninstall) rm -f "$LAUNCHER_ROOT/hooks/libmine.so" ;;
+```
+
+The library is loaded into `S4-service` (python) and everything it starts, so it must do nothing outside the process
+named `S4` (check `/proc/self/comm`), must not block or hold locks across the app's own calls, and takes effect the
+next time the S-4 app starts. MIDI Routing's `libs4midi.so` is an example.
+
+## Rules for apps that change the system
+
+- Undo every change outside `APP_DIR` / `APP_DATA` in `uninstall:` (patched system files, `config.txt` lines,
+  symlinks). Keep a backup of anything you modify, and restore it.
+- An OS update replaces the root filesystem (A/B slots), which removes `/opt/launcher` and its apps. Only
+  `/persistent` and `/data` survive. To get the Launcher back afterwards, run the USB installer again.
+- Boot services start in `S##` order with the factory scripts (`S29jackd` starts JACK, `S30s4` starts the Launcher).
+
+## Template
+
+```sh
+#!/bin/sh
+# === LAUNCHER APP ===
+# id: my-app
+# name: My App
+# version: 0.1.0
+# description: What it does, in one line.
+# exec: ./my-app
+# requires: launcher>=1.0.0
+# install: sh app.sh install
+# uninstall: sh app.sh uninstall
+# === END ===
+case "$1" in
+  install)   echo "installing into $APP_DIR (was: ${OLD_VERSION:-new})" ;;
+  uninstall) echo "cleaning up" ;;
+esac
+exit 0
+```

@@ -1,0 +1,68 @@
+#!/bin/sh
+#
+# Start S4 - Launcher version (LAUNCHER_INIT): starts the Launcher menu instead of S4-service.
+# The stock script is kept at /opt/launcher/S30s4.factory; /opt/launcher/uninstall.sh puts it back.
+#
+
+LAUNCHER=/opt/launcher/bin/launcher
+PIDFILE=/var/run/launcher.pid
+
+start_factory() {
+  sleep 1 # give jackd a moment after S29jackd
+  start-stop-daemon -b -S -m -p /var/run/S4-service.pid -x /usr/bin/S4-service
+}
+
+start() {
+  if ctrl-button-check; then
+    echo "CTRL held at power-on: nothing started."
+    return
+  fi
+  if [ ! -x "$LAUNCHER" ]; then
+    printf "Starting S4 (Launcher missing): "
+    start_factory
+    echo "OK"
+    return
+  fi
+  if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+    echo "Launcher already running"
+    return
+  fi
+  printf "Starting Launcher: "
+  # in the background, so the rest of boot (network, sshd) carries on
+  start-stop-daemon -b -S -m -p "$PIDFILE" -x "$LAUNCHER" -- --boot
+  echo "OK"
+}
+
+stop() {
+  printf "Stopping S4: "
+  # the Launcher takes a running foreground app (Terminal, Wireless Setup, ...) down with it
+  [ -f "$PIDFILE" ] && start-stop-daemon -K -q --retry TERM/4/KILL/1 -p "$PIDFILE" 2>/dev/null
+  rm -f "$PIDFILE"
+  # a background app the Launcher started (its manifest's stop: command)
+  [ -x /opt/launcher/bin/launcher-pkg ] && /opt/launcher/bin/launcher-pkg stop-current
+  [ -f /var/run/S4-service.pid ] && start-stop-daemon -K --retry INT/2/TERM/2/KILL/2 -p /var/run/S4-service.pid 2>/dev/null
+  # S4-service's child (/usr/bin/S4) can take a moment to let go of the display
+  i=0
+  while pidof S4 >/dev/null 2>&1 && [ $i -lt 25 ]; do sleep 0.2; i=$((i + 1)); done
+  echo "OK"
+}
+
+case "$1" in
+start)
+  start
+  ;;
+stop)
+  stop
+  ;;
+restart | reload)
+  stop
+  sleep 1
+  start
+  ;;
+*)
+  echo "usage: $0 start|stop|restart"
+  exit 1
+  ;;
+esac
+
+exit 0

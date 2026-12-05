@@ -1,0 +1,37 @@
+#!/bin/sh
+# launcher-ctl: switch apps from anywhere (hotkeys, scripts, SSH).
+#   launcher-ctl home         back to the Launcher menu (ends the app in front)
+#   launcher-ctl launch ID    end the app in front and start app ID
+# If the Launcher is running (its menu, or a foreground app it started), it gets the request with SIGUSR1. Otherwise a
+# background app such as the S-4 app is in front: it is stopped and the Launcher is started.
+ROOT=${LAUNCHER_ROOT:-/opt/launcher}
+REQ=/var/run/launcher.request
+LOG=$ROOT/log/launcher.log
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH
+say() { echo "$(date '+%Y-%m-%d %H:%M:%S') launcher-ctl: $*" >>"$LOG"; }
+
+case "$1" in
+  home) req=home ;;
+  launch) [ -n "$2" ] && [ -f "$ROOT/apps/$2/app.sh" ] || { echo "usage: launcher-ctl launch ID (installed app)" >&2; exit 2; }
+          req="launch $2" ;;
+  *) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
+say "$req"
+
+pid=$(cat /var/run/launcher.pid 2>/dev/null)
+if [ -n "$pid" ] && [ "$(cat /proc/$pid/comm 2>/dev/null)" = launcher ]; then
+  echo "$req" >"$REQ"
+  kill -USR1 "$pid"
+  exit 0
+fi
+
+# a background app is in front: stop it like S30s4 does, then start the Launcher
+"$ROOT/bin/launcher-pkg" stop-current
+[ -f /var/run/S4-service.pid ] && start-stop-daemon -K -q --retry INT/2/TERM/2/KILL/2 -p /var/run/S4-service.pid
+i=0
+while pidof S4 >/dev/null 2>&1 && [ $i -lt 25 ]; do sleep 0.2; i=$((i + 1)); done
+if [ "$1" = launch ]; then
+  start-stop-daemon -b -S -m -p /var/run/launcher.pid -x "$ROOT/bin/launcher" -- --launch "$2"
+else
+  start-stop-daemon -b -S -m -p /var/run/launcher.pid -x "$ROOT/bin/launcher"
+fi

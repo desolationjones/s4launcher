@@ -1,0 +1,21 @@
+#!/bin/sh
+# Launcher USB installer for the Torso S-4.
+#
+# Copy this file and the "launcher" folder to the root of a FAT32 USB drive, then plug the drive into the S-4
+# while it is running. The S-4 runs this file by itself: the screen shows the progress, the S-4 app restarts into
+# the Launcher, and launcher-install.log on the drive records what happened.
+# Running it again with the same Launcher version changes nothing.
+#
+# ---------------------------------------------------------------------------------------------------------------
+# OPTIONAL Wi-Fi. Replace the placeholders to also join a network; placeholder values are ignored.
+# Use single quotes. A single quote inside the password is written '\''   e.g.  WIFI_PASS='it'\''s'
+# Save this file with Unix (LF) line endings.
+WIFI_SSID='YourNetworkName'
+WIFI_PASS='YourPassword'        # '' for an open network
+WIFI_COUNTRY='US'               # 2-letter country code, used if the config has none
+WIFI_HIDDEN=0                   # 1 if the network is hidden
+# OPTIONAL SSH key: put a file named authorized_keys next to this file.
+# ---------------------------------------------------------------------------------------------------------------
+
+export WIFI_SSID WIFI_PASS WIFI_COUNTRY WIFI_HIDDEN
+exec sh "$(dirname "$0")/launcher/install.sh"

@@ -1,0 +1,28 @@
+#!/bin/sh
+# Build one app and assemble it as a package folder for the "apps" folder of a USB drive (not bundled with the
+# Launcher): the Launcher lists it under "Install from USB", or offers it as an update.
+#   tools/make-app.sh ID [OUTDIR]     default OUTDIR: dist/apps/ID
+set -e
+ID=$1
+[ -n "$ID" ] || { echo "usage: make-app.sh ID [OUTDIR]"; exit 2; }
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+L=$REPO
+B=$REPO/build/launcher
+OUT=${2:-$REPO/dist/apps/$ID}
+cd "$REPO"
+toolchain/dbuild sh -c 'cmake -S . -B build/launcher -G Ninja >/dev/null && ninja -C build/launcher >/dev/null'
+rm -rf "$OUT"
+mkdir -p "$OUT"
+A=$L/apps/$ID
+cp "$A/app.sh" "$OUT/"
+[ -d "$A/init.d" ] && cp -R "$A/init.d" "$OUT/"
+for f in "$A"/*.sh "$A"/*-ctl; do [ -f "$f" ] && [ "$(basename "$f")" != app.sh ] && [ "$(basename "$f")" != build.sh ] && cp "$f" "$OUT/"; done
+case "$ID" in
+  midi-routing) cp "$B/midi-routing" "$B/ble-midid" "$B/libs4midi.so" "$OUT/" ;;
+  audio-routing) cp "$B/audio-routing" "$B/audio-routing-service" "$OUT/" ;;
+  hotkeys) cp "$B/hotkeys" "$B/hotkeysd" "$OUT/" ;;
+  wifi-setup) cp "$B/wifi-setup" "$OUT/" ;;
+  terminal) cp "$B/terminal" "$OUT/" ;;
+  *) [ -x "$A/build.sh" ] && sh "$A/build.sh" "$OUT" ;;  # apps with their own build
+esac
+echo "$ID $(sed -n 's/^# version: //p' "$OUT/app.sh"): $OUT"

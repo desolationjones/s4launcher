@@ -1,0 +1,35 @@
+#!/bin/sh
+# Launcher: a stand-in for the S-4's stock /etc/init.d/S30s4, written for the Launcher (it is not Torso's file).
+# "Restore factory boot" normally puts back the original, which the installer saves from the device. This is used
+# only if the device's script had already been changed by something else before the Launcher was installed.
+# Like the stock script, it starts the S-4 app's supervisor (/usr/bin/S4-service) at boot.
+
+[ -x /usr/bin/S4-service ] || exit 0
+
+case "$1" in
+start)
+  if ctrl-button-check; then
+    echo "CTRL held at power-on: S-4 app not started."
+    exit 0
+  fi
+  printf "Starting the S-4 app: "
+  sleep 1 # give jackd a moment after S29jackd
+  start-stop-daemon -b -S -m -p /var/run/S4-service.pid -x /usr/bin/S4-service
+  echo "OK"
+  ;;
+stop)
+  printf "Stopping the S-4 app: "
+  start-stop-daemon -K --retry INT/2/TERM/2/KILL/2 -p /var/run/S4-service.pid
+  echo "OK"
+  ;;
+restart | reload)
+  "$0" stop
+  sleep 1
+  "$0" start
+  ;;
+*)
+  echo "usage: $0 start|stop|restart"
+  exit 1
+  ;;
+esac
+exit 0

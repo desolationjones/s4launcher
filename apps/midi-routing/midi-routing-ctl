@@ -1,0 +1,46 @@
+#!/bin/sh
+# midi-routing-ctl: MIDI Routing actions (also used by Hotkeys and the task switcher).
+#   midi-routing-ctl ble on|off        BLE MIDI connecting on/off
+#   midi-routing-ctl reconnect         drop the BLE connection and scan again
+#   midi-routing-ctl status            show the BLE MIDI state on screen
+#   midi-routing-ctl input din|usb|off how BLE MIDI enters the S-4 app
+#   midi-routing-ctl bluetooth on|off  Bluetooth radio (asks to restart, through s4-overlay)
+APP=$(cd "$(dirname "$0")" && pwd)
+DATA=${APP_DATA:-/opt/launcher/data/midi-routing}
+OV=/opt/launcher/bin/s4-overlay
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH
+toast() { [ -x "$OV" ] && ("$OV" toast "$1" -s 2.5 >/dev/null 2>&1 &); }
+pid() { cat /var/run/ble-midid.pid 2>/dev/null; }
+setconf() {  # setconf KEY VALUE in ble.conf
+  touch "$DATA/ble.conf"
+  grep -v "^$1=" "$DATA/ble.conf" >"$DATA/ble.conf.tmp"; echo "$1=$2" >>"$DATA/ble.conf.tmp"; mv "$DATA/ble.conf.tmp" "$DATA/ble.conf"
+  [ -n "$(pid)" ] && kill -HUP "$(pid)" 2>/dev/null
+}
+mkdir -p "$DATA"
+
+case "$1" in
+  ble)
+    case "$2" in on) setconf enabled 1; toast "BLE MIDI on" ;; off) setconf enabled 0; toast "BLE MIDI off" ;; *) exit 2 ;; esac ;;
+  reconnect)
+    [ -n "$(pid)" ] && kill -USR1 "$(pid)" && toast "BLE MIDI: reconnecting" ;;
+  status)
+    if [ ! -e /sys/class/bluetooth/hci0 ]; then toast "BLE MIDI: Bluetooth is off"; exit 0; fi
+    st=$(sed -n 's/^state=//p' /tmp/ble-midi.status 2>/dev/null); peer=$(sed -n 's/^peer=//p' /tmp/ble-midi.status 2>/dev/null)
+    n=$(sed -n 's/^messages=//p' /tmp/ble-midi.status 2>/dev/null)
+    case "$st" in
+      connected) toast "BLE MIDI: connected to $peer ($n messages)" ;;
+      "") toast "BLE MIDI: not running" ;;
+      *) toast "BLE MIDI: $st" ;;
+    esac ;;
+  input)
+    case "$2" in din | usb | off) echo "$2" >"$DATA/s4-input"; toast "BLE MIDI into the S-4 app: $2" ;; *) exit 2 ;; esac ;;
+  bluetooth)
+    case "$2" in on | off) ;; *) exit 2 ;; esac
+    ans=$("$OV" prompt "Turn Bluetooth $2?" -m "This needs a restart of the S-4." -o ",Next start,Restart,Cancel" -t 30 -d Cancel)
+    [ $? = 3 ] && ans="Next start"  # nobody could be asked: keep it for the next start
+    [ "$ans" = Cancel ] && exit 0
+    sh "$APP/btmode.sh" set "$2" || { toast "Could not change Bluetooth"; exit 1; }
+    if [ "$ans" = Restart ]; then sync; reboot; else toast "Bluetooth $2 at the next start"; fi ;;
+  *) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
+exit 0

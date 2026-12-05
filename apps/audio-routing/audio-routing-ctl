@@ -1,0 +1,73 @@
+#!/bin/sh
+# audio-routing-ctl: Audio Routing slots. A slot holds the routing table, the bridge setting, "keep S-4 sound cards
+# first" and the USB port mode.
+#   audio-routing-ctl save N     N = 1, 2 or 3
+#   audio-routing-ctl load N     applies at once; if the USB port mode differs, asks: restart now, at the next start,
+#                                or cancel (on the screen, through s4-overlay; cancels after 30 s without an answer)
+#   audio-routing-ctl show N     one-line summary
+APP=$(cd "$(dirname "$0")" && pwd)
+DATA=${APP_DATA:-/opt/launcher/data/audio-routing}
+CONF=$DATA/routing.conf
+OV=/opt/launcher/bin/s4-overlay
+LOG=/opt/launcher/log/launcher.log
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH
+say() { echo "$*"; echo "$(date '+%Y-%m-%d %H:%M:%S') audio-routing: $*" >>"$LOG" 2>/dev/null; }
+toast() { [ -x "$OV" ] && ("$OV" toast "$1" -s 2.5 >/dev/null 2>&1 &); }
+
+n=$2
+case "$n" in 1 | 2 | 3) ;; *) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;; esac
+SLOT=$DATA/slot$n.conf
+mkdir -p "$DATA"
+st=$(sh "$APP/usbmode.sh" status 2>/dev/null)
+usb=$(echo "$st" | sed -n 's/.*configured=\([a-z0-9]*\).*/\1/p')
+cards=$(echo "$st" | sed -n 's/.*cards=\([a-z]*\).*/\1/p')
+mode() { [ "$1" = xhci ] && echo "host mode (click fix)" || echo "device mode"; }
+
+case "$1" in
+  save)
+    { echo "# Audio Routing slot $n"; grep -E '^(out|in|bridge) ' "$CONF" 2>/dev/null; echo "cards ${cards:-default}"; echo "usb ${usb:-dwc2}"; } >"$SLOT.tmp" &&
+      mv "$SLOT.tmp" "$SLOT" && sync || { say "cannot write $SLOT"; exit 1; }
+    say "saved slot $n"
+    toast "Routing saved to slot $n"
+    ;;
+  show)
+    [ -f "$SLOT" ] || { echo "empty"; exit 0; }
+    ch=$(grep -cE '^(out|in) ' "$SLOT")
+    echo "$ch channel rule(s), USB $(mode "$(sed -n 's/^usb //p' "$SLOT")"), cards $(sed -n 's/^cards //p' "$SLOT")"
+    ;;
+  load)
+    [ -f "$SLOT" ] || { say "slot $n is empty"; toast "Routing slot $n is empty"; exit 1; }
+    want_usb=$(sed -n 's/^usb //p' "$SLOT")
+    want_cards=$(sed -n 's/^cards //p' "$SLOT")
+    ans=""
+    if [ -n "$want_usb" ] && [ "$want_usb" != "$usb" ]; then
+      ans=$("$OV" prompt "Load routing slot $n?" -m "It switches the USB port to $(mode "$want_usb"), which needs a restart." \
+        -m "Restart now, or keep it for the next time the S-4 starts." -o ",Next start,Restart,Cancel" -t 30 -d Cancel)
+      [ $? = 3 ] && { say "slot $n needs a restart and nobody could be asked (no app reads the panel); not loaded"; exit 1; }
+      if [ "$ans" = Cancel ]; then
+        say "loading slot $n cancelled"
+        toast "Routing slot $n not loaded"
+        exit 0
+      fi
+      sh "$APP/usbmode.sh" set "$want_usb" >/dev/null || { say "could not change the USB port mode"; toast "Slot $n: USB change failed"; exit 1; }
+    fi
+    # the routing table applies at once
+    { echo "# Audio Routing table (loaded from slot $n)"; grep -E '^(out|in|bridge) ' "$SLOT"; } >"$CONF.tmp" && mv "$CONF.tmp" "$CONF"
+    pid=$(cat /var/run/audio-routing.pid 2>/dev/null)
+    [ -n "$pid" ] && kill -HUP "$pid" 2>/dev/null
+    # keep-cards-first (the click fix needs it on, so it is never switched off while the port is in host mode)
+    pending=""
+    if [ "$want_cards" = pinned ] && [ "$cards" != pinned ]; then
+      sh "$APP/usbmode.sh" cards pin | grep -q restart && pending=" (sound cards order at the next start)"
+    elif [ "$want_cards" = default ] && [ "$cards" = pinned ] && [ "$want_usb" != xhci ]; then
+      sh "$APP/usbmode.sh" cards unpin 2>/dev/null | grep -q restart && pending=" (sound cards order at the next start)"
+    fi
+    case "$ans" in
+      "Restart") say "loaded slot $n; restarting"; toast "Routing slot $n: restarting ..."; sync; reboot ;;
+      "Next start") say "loaded slot $n; USB port change at the next start"; toast "Routing slot $n loaded; USB change at the next start" ;;
+      *) say "loaded slot $n$pending"; toast "Routing slot $n loaded$pending" ;;
+    esac
+    ;;
+  *) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
+exit 0
