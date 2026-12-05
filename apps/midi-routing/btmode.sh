@@ -5,10 +5,14 @@
 #   btmode.sh status        "configured=on|off running=on|off slot=/dev/mmcblk0pN"
 #   btmode.sh set on|off    edit config.txt on the booted boot slot
 #   btmode.sh restore       back to the factory setting (used when the app is removed)
+#   btmode.sh hook          link libs4midi.so into the Launcher's hooks while Bluetooth is set on, else unlink it,
+#                           so the S-4 app runs without it unless BLE MIDI can be used (done by set and on install)
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH
 OFF='#midi-routing-off# '
 LOG=/opt/launcher/log/launcher.log
 MNT=/tmp/midi-routing-boot
+APP=$(cd "$(dirname "$0")" && pwd)
+HOOKS=${LAUNCHER_ROOT:-/opt/launcher}/hooks
 
 say() { echo "$*"; echo "$(date '+%Y-%m-%d %H:%M:%S') btmode: $*" >>"$LOG" 2>/dev/null; }
 die() { say "ERROR: $*"; exit 1; }
@@ -27,6 +31,10 @@ mount_slot() {
 }
 umount_slot() { sync; umount "$MNT" 2>/dev/null; }
 configured() { grep -q '^dtoverlay=disable-bt' "$MNT/config.txt" && echo off || echo on; }
+hook() {  # needs the slot mounted
+  if [ "$(configured)" = on ]; then mkdir -p "$HOOKS" && ln -sf "$APP/libs4midi.so" "$HOOKS/libs4midi.so"
+  else rm -f "$HOOKS/libs4midi.so"; fi
+}
 running() { [ -e /sys/class/bluetooth/hci0 ] && echo on || echo off; }
 
 set_bt() {
@@ -49,8 +57,9 @@ set_bt() {
 case "$1" in
   status) mount_slot; echo "configured=$(configured) running=$(running) slot=$(slot)"; umount_slot ;;
   set) case "$2" in on | off) ;; *) die "usage: btmode.sh set on|off" ;; esac
-       mount_slot; set_bt "$2"; umount_slot ;;
-  restore) mount_slot; grep -q "^$OFF" "$MNT/config.txt" && set_bt off; umount_slot ;;
-  *) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+       mount_slot; set_bt "$2"; hook; umount_slot ;;
+  restore) mount_slot; grep -q "^$OFF" "$MNT/config.txt" && set_bt off; rm -f "$HOOKS/libs4midi.so"; umount_slot ;;
+  hook) mount_slot; hook; umount_slot ;;
+  *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 exit 0

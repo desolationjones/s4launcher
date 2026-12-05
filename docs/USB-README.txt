@@ -18,7 +18,8 @@ after 5 seconds. Hold CTRL at power-on to start nothing (as before). To undo: La
 Bundled apps: Wireless Setup, Terminal (needs a USB keyboard), Audio Routing (USB channel order, better
 sound with USB audio interfaces plugged into the S-4, three saved setups, optional USB audio click fix) and
 Hotkeys (button chords that switch apps or run actions, also inside the S-4 app; for example hold
-PROJECT + CONFIG + PERFORM for a task switcher over whatever is running).
+PROJECT + CONFIG + PERFORM for a task switcher over whatever is running) and MIDI Routing (Bluetooth MIDI
+devices such as the OP-1 Field played into the S-4; Bluetooth stays off until you turn it on there).
 
 Extra apps: put app packages in the apps/ folder of any USB drive; they appear under
 "Install from USB" in the Launcher.

@@ -1,7 +1,9 @@
 #!/bin/sh
-# Build one app and assemble it as a package folder for the "apps" folder of a USB drive (not bundled with the
-# Launcher): the Launcher lists it under "Install from USB", or offers it as an update.
+# Build one app and assemble it as a package folder. make-usb.sh uses it for the apps bundled with the Launcher; on
+# its own, the folder can go in the "apps" folder of a USB drive, and the Launcher lists it under "Install from USB"
+# (or offers it as an update).
 #   tools/make-app.sh ID [OUTDIR]     default OUTDIR: dist/apps/ID
+#   NO_BUILD=1 tools/make-app.sh ...  only assemble (build/launcher is up to date)
 set -e
 ID=$1
 [ -n "$ID" ] || { echo "usage: make-app.sh ID [OUTDIR]"; exit 2; }
@@ -10,7 +12,7 @@ L=$REPO
 B=$REPO/build/launcher
 OUT=${2:-$REPO/dist/apps/$ID}
 cd "$REPO"
-toolchain/dbuild sh -c 'cmake -S . -B build/launcher -G Ninja >/dev/null && ninja -C build/launcher >/dev/null'
+[ -n "$NO_BUILD" ] || toolchain/dbuild sh -c 'cmake -S . -B build/launcher -G Ninja >/dev/null && ninja -C build/launcher >/dev/null'
 rm -rf "$OUT"
 mkdir -p "$OUT"
 A=$L/apps/$ID

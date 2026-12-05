@@ -1,6 +1,6 @@
 #!/bin/sh
-# Build the Launcher and its bundled apps, and assemble the USB drive contents in dist/launcher-usb/, plus
-# dist/launcher-usb-vVERSION.zip with the same contents.
+# Build the Launcher and its bundled apps (every app in apps/, unless listed in NOT_BUNDLED below), and assemble the
+# USB drive contents in dist/launcher-usb/, plus dist/launcher-usb-vVERSION.zip with the same contents.
 #   tools/make-usb.sh [OUTDIR]
 # Copy everything inside OUTDIR (or unzip the zip) to the root of a FAT32 USB drive.
 set -e
@@ -18,20 +18,13 @@ cp "$L/scripts/s4diagnostics" "$OUT/"
 cp "$B/launcher" "$B/s4-overlay" "$L/scripts/launcher-pkg" "$L/scripts/launcher-ctl" "$OUT/launcher/bin/"
 cp "$B/libs4hook.so" "$OUT/launcher/lib/"
 cp "$L/scripts/install.sh" "$L/scripts/S30s4" "$L/scripts/S30s4.stock" "$L/scripts/uninstall.sh" "$L/VERSION" "$OUT/launcher/"
-for app in factory wifi-setup terminal audio-routing hotkeys; do
-  mkdir -p "$OUT/launcher/apps/$app"
-  cp "$L/apps/$app/app.sh" "$OUT/launcher/apps/$app/"
+# Every app in apps/ is bundled, except those listed here (only after agreeing to keep one out of the bundle).
+NOT_BUNDLED=""
+for d in "$L"/apps/*/; do
+  app=$(basename "$d")
+  case " $NOT_BUNDLED " in *" $app "*) continue ;; esac
+  NO_BUILD=1 sh "$L/tools/make-app.sh" "$app" "$OUT/launcher/apps/$app" >/dev/null
 done
-cp "$L/apps/wifi-setup/wifi.sh" "$B/wifi-setup" "$OUT/launcher/apps/wifi-setup/"
-cp "$B/terminal" "$OUT/launcher/apps/terminal/"
-A=$OUT/launcher/apps/audio-routing
-mkdir -p "$A/init.d"
-cp "$L/apps/audio-routing/usbmode.sh" "$L/apps/audio-routing/audio-routing-ctl" "$B/audio-routing" "$B/audio-routing-service" "$A/"
-cp "$L/apps/audio-routing/init.d/S29zaudio-routing" "$A/init.d/"
-H=$OUT/launcher/apps/hotkeys
-mkdir -p "$H/init.d"
-cp "$B/hotkeys" "$B/hotkeysd" "$H/"
-cp "$L/apps/hotkeys/init.d/S31hotkeys" "$H/init.d/"
 cat >"$OUT/apps/README.txt" <<'TXT'
 Put Launcher app packages here (a folder with an app.sh, a single .sh installer, or a .tar.gz).
 The Launcher lists them under "Install from USB" whenever this drive is plugged in.

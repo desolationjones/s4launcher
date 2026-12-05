@@ -215,7 +215,7 @@ private:
         case Ble: desc = st == "connected" ? "Connected to " + status_["peer"] + " (" + status_["address"] + "), " + status_["messages"] + " messages"
                        : "Looks for BLE MIDI devices (switch on the device's Bluetooth MIDI) and connects."; break;
         case Target: desc = std::to_string(devices_.size()) + " BLE MIDI device(s) seen. CHANGE cycles through them."; break;
-        case Input: desc = "Set the S-4 track's MIDI channel to the device's. Takes effect at once; the S-4 app must have started after installing."; break;
+        case Input: desc = "Set the S-4 track's MIDI channel to the device's. Takes effect at once."; break;
         default: break;
         }
         c.text(f, 8, kFooterY - 16, f.fit(desc, kSmallPx - 2, Canvas::kW - 16), kSmallPx - 2, kDim);
