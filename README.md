@@ -317,3 +317,8 @@ channel mode while it is connected.
 Unreleased work lives on `wip/*` branches and stays out of `main`'s builds until it is ready:
 - `wip/sonobus`: SonoBus 1.7.2 (wireless audio) running on the S-4 with its own window on the screen, through a
   bundled virtual X server. It works, but setting up a connection with the panel is too awkward for now.
+
+## License
+
+MIT (see `LICENSE`). Torso and S-4 are names of Torso Electronics, used here only to say which device this is for.
+The Launcher runs alongside the S-4's own software but contains none of it.
