@@ -314,6 +314,17 @@ channel mode while it is connected.
 
 ## Work in progress
 
-Unreleased work lives on `wip/*` branches and stays out of `main`'s builds until it is ready:
+Unreleased work lives on `wip/*` branches and stays out of `main`'s builds until it is ready. This is the
+`wip/sonobus` branch:
 - `wip/sonobus`: SonoBus 1.7.2 (wireless audio) running on the S-4 with its own window on the screen, through a
   bundled virtual X server. It works, but setting up a connection with the panel is too awkward for now.
+
+`apps/sonobus/` and `toolchain/sonobus/`: SonoBus is built from source (`third_party/sonobus`, cloned by
+`apps/sonobus/build.sh`) in the `sonobus-build` image and bundled with a Debian Xvfb (its `xkbcomp` path patched to
+`/tmp/sbx`). `sonobus-view` copies Xvfb's screen file to the display and turns the panel, a USB mouse and a USB
+keyboard into XTest input; `sonobus-ctl` starts and stops SonoBus, which keeps running in the background. Tested
+2026-12-03: decent sound, about 136 MB of memory, JACK ports `SonoBus:in_1/2` and `out_1/2`. Build it with
+`tools/make-app.sh sonobus` (about 40 MB).
+
+Audio Routing on this branch has no SonoBus rows (they were removed with 1.2.1), so SonoBus connects itself to the
+S-4's input and output jacks.

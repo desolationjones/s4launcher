@@ -31,3 +31,10 @@ Used by the MIDI Routing app (README).
 - The OP-1 Field is a BLE MIDI peripheral with a random address, MIDI characteristic value handle `0x0021`, and needs
   no pairing. Connecting takes about 2 s.
 
+
+## X11 (tried 2026-12-03, for SonoBus)
+
+There is no X server or X client library. A Debian trixie Xvfb with its libraries runs (`xkbcomp` must be found: its
+directory is compiled into Xvfb), and `-fbdir` keeps the screen in a file another program can map and copy to the
+display. SonoBus 1.7.2 (JUCE) ran against it with JACK; it needs about 136 MB, and with the S-4 app running about
+240 MB stayed available.

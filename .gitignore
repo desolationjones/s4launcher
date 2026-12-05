@@ -5,3 +5,4 @@ dist/
 *.local
 *.local.*
 authorized_keys
+third_party/sonobus/

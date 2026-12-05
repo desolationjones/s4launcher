@@ -67,3 +67,14 @@ target_link_libraries(s4midi PRIVATE dl pthread)
 set_target_properties(s4midi PROPERTIES PREFIX "lib" OUTPUT_NAME "s4midi")
 add_executable(midi-routing apps/midi-routing/src/main.cpp)
 target_link_libraries(midi-routing PRIVATE s4ui)
+
+# SonoBus: the viewer for SonoBus's X screen (built in the sonobus-build image, which has the X11 headers; see
+# launcher/apps/sonobus/build.sh). Finds its X libraries in the app's lib folder.
+pkg_check_modules(XTST IMPORTED_TARGET x11 xtst)
+if(XTST_FOUND)
+  add_executable(sonobus-view apps/sonobus/src/view.cpp apps/sonobus/src/XLink.cpp)
+  target_link_libraries(sonobus-view PRIVATE s4ui PkgConfig::XTST)
+  # DT_RPATH (not RUNPATH): the X libraries find their own dependencies (libxcb ...) there too
+  set_target_properties(sonobus-view PROPERTIES BUILD_RPATH "$ORIGIN/lib")
+  target_link_options(sonobus-view PRIVATE -Wl,--disable-new-dtags)
+endif()

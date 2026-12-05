@@ -1,0 +1,26 @@
+#!/bin/sh
+#
+# SonoBus (Launcher app): starts SonoBus at power-on if it was running at shutdown.
+#
+
+APP=/opt/launcher/apps/sonobus
+
+case "$1" in
+start)
+  [ -f "$APP/sonobus-ctl" ] || exit 0
+  # after JACK and the S-4 app (S30s4)
+  (sleep 8; APP_DATA=/opt/launcher/data/sonobus sh "$APP/sonobus-ctl" boot >/dev/null 2>&1) &
+  ;;
+stop)
+  [ -f "$APP/sonobus-ctl" ] && APP_DATA=/opt/launcher/data/sonobus sh "$APP/sonobus-ctl" halt
+  ;;
+restart | reload)
+  "$0" stop
+  "$0" start
+  ;;
+*)
+  echo "usage: $0 start|stop|restart"
+  exit 1
+  ;;
+esac
+exit 0

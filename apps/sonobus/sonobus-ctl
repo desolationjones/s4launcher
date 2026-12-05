@@ -1,0 +1,61 @@
+#!/bin/sh
+# sonobus-ctl: start and stop SonoBus (also used by Hotkeys and the SonoBus screen).
+#   sonobus-ctl start | stop | toggle    SonoBus and its virtual X server (display :7); SonoBus starts again at
+#                                        power-on if it was running
+#   sonobus-ctl running                  exit status 0 when it runs
+#   sonobus-ctl status                   show it on screen
+APP=$(cd "$(dirname "$0")" && pwd)
+DATA=${APP_DATA:-/opt/launcher/data/sonobus}
+OV=/opt/launcher/bin/s4-overlay
+RUN=/tmp/sonobus
+XPID=/var/run/sonobus-xvfb.pid
+SPID=/var/run/sonobus.pid
+LOG=/opt/launcher/log/launcher.log
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH
+say() { echo "$*"; echo "$(date '+%Y-%m-%d %H:%M:%S') sonobus: $*" >>"$LOG" 2>/dev/null; }
+toast() { [ -x "$OV" ] && ("$OV" toast "$1" -s 2.5 >/dev/null 2>&1 &); }
+alive() { p=$(cat "$1" 2>/dev/null); [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
+running() { alive "$SPID" && alive "$XPID"; }
+
+start() {
+  running && return 0
+  stop_all
+  mkdir -p "$RUN" "$DATA/home"
+  # Xvfb looks for xkbcomp in /tmp/sbx (patched from /usr/bin when the app was built)
+  ln -sfn "$APP/bin" /tmp/sbx
+  export LD_LIBRARY_PATH="$APP/lib"
+  start-stop-daemon -b -S -m -p "$XPID" -x /bin/sh -- -c "exec '$APP/bin/Xvfb' :7 -screen 0 920x592x24 -fbdir $RUN \
+    -xkbdir '$APP/share/xkb' -nolisten tcp -extension GLX >$RUN/xvfb.log 2>&1"
+  i=0; while [ ! -S /tmp/.X11-unix/X7 ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+  [ -S /tmp/.X11-unix/X7 ] || { say "the X server did not start (see $RUN/xvfb.log)"; stop_all; return 1; }
+  DISPLAY=:7 HOME="$DATA/home" start-stop-daemon -b -S -m -p "$SPID" -x /bin/sh -- -c \
+    "exec '$APP/bin/sonobus' >$RUN/sonobus.log 2>&1"
+  # the first start with Audio Routing: send the main mix, play on the S-4 outputs (changed there afterwards)
+  AR=/opt/launcher/apps/audio-routing/audio-routing-ctl
+  if [ ! -f "$DATA/routing-set" ] && [ -f "$AR" ] && grep -q sonobus "$AR"; then
+    APP_DATA=/opt/launcher/data/audio-routing sh "$AR" sonobus default >/dev/null 2>&1 && touch "$DATA/routing-set"
+  fi
+  touch "$DATA/autostart"
+  say "started"
+}
+stop_all() {
+  start-stop-daemon -K -q --retry TERM/3/KILL/1 -p "$SPID" 2>/dev/null
+  start-stop-daemon -K -q --retry TERM/2/KILL/1 -p "$XPID" 2>/dev/null
+  rm -f "$SPID" "$XPID" /tmp/.X11-unix/X7 /tmp/.X7-lock
+}
+
+case "$1" in
+  start) start && toast "SonoBus started" || { toast "SonoBus could not start"; exit 1; } ;;
+  stop) stop_all; rm -f "$DATA/autostart"; say "stopped"; toast "SonoBus stopped" ;;
+  toggle) if running; then sh "$0" stop; else sh "$0" start; fi ;;
+  running) running; exit $? ;;
+  boot) [ -f "$DATA/autostart" ] && start ;;  # power-on (init.d)
+  halt) stop_all ;;                           # shutdown: keeps autostart as it is
+  status)
+    if running; then
+      kb=$(awk '/^VmRSS/ { print $2 }' /proc/"$(cat $SPID)"/status 2>/dev/null)
+      toast "SonoBus is running (${kb:-?} kB); open the SonoBus app to connect"
+    else toast "SonoBus is not running"; fi ;;
+  *) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
+exit 0
