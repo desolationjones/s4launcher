@@ -87,7 +87,7 @@ keyboard, footer labels, dialogs, on-screen keyboard), as Wireless Setup and Ter
 footer convention: TRIANGLE / SQUARE / HEXAGON / CIRCLE labels at the bottom, with MOD showing alternate functions.
 
 **Messages and questions** from scripts and actions go through `/opt/launcher/bin/s4-overlay` (`toast`, `prompt`; see
-the Launcher README). They appear over whatever app is in front, including the S-4 app when the hook is enabled.
+NOTES.md). They appear over whatever app is in front, including the S-4 app when the hook is enabled.
 `prompt` exits 3 if nobody could answer (no app reads the panel), so have a safe default.
 
 When copying, `launcher-pkg` makes scripts (`#!`) and ELF binaries executable, so files from FAT drives work.

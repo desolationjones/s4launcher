@@ -1,11 +1,11 @@
 # S-4 platform notes
 
 Findings about the S-4's own system (S-4 OS 2.2.0, Buildroot 2025.08.3, kernel 6.1.77-rt24) that the Launcher's apps
-rely on. The factory app's JACK graph and the USB audio findings are in the README's Audio Routing section.
+rely on. The factory app's JACK graph and the USB audio findings are in NOTES.md (Audio Routing).
 
 ## MIDI (investigated 2026-12-02)
 
-Used by the MIDI Routing app (README).
+Used by the MIDI Routing app (NOTES.md).
 
 - ALSA cards: 0 `SerialMIDI` (DIN in/out on a UART; `SerialMIDI-1` when Bluetooth is on), 1 the codec, 2 `UAC2Gadget`
   (USB audio), 3 `S4MIDI` (the USB MIDI gadget, `f_midi`).
