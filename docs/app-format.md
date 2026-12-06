@@ -128,6 +128,7 @@ app's own (Audio Routing uses it in USB host mode). See NOTES.md.
 - An OS update replaces the root filesystem (A/B slots), which removes `/opt/launcher` and its apps. Only
   `/persistent` and `/data` survive. To get the Launcher back afterwards, run the USB installer again.
 - Boot services start in `S##` order with the factory scripts (`S29jackd` starts JACK, `S30s4` starts the Launcher).
+  Each must skip starting when `/opt/launcher/bin/launcher-safemode` exits 0 (CTRL held at power-on; Launcher 1.4.1).
 
 ## Template
 

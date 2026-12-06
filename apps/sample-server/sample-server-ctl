@@ -2,7 +2,7 @@
 # sample-server-ctl: shares the S-4's data partition (/data: SAMPLES, PROJECTS, settings) on the network over SMB,
 # with the kernel's SMB server (ksmbd) and its tools (ksmbd.tools, from Debian's ksmbd-tools). Also used by the
 # Sample Server screen, Hotkeys, the boot service and the Launcher's mass-storage hook.
-#   sample-server-ctl start | stop | toggle   share or stop sharing (remembered: sharing starts again at power-on)
+#   sample-server-ctl start | stop | toggle   share or stop sharing (always off after a restart)
 #   sample-server-ctl status                  show the address on screen
 #   sample-server-ctl password on | off       require the password, or let anyone on the network in (guest)
 #   sample-server-ctl password set PASS | new set it, or make up a new one
@@ -115,8 +115,8 @@ mkdir -p "$DATA"
 [ -n "$(get pass)" ] || set_ pass "$(newpass)"
 case "$1" in
   start)
-    if start; then set_ enabled 1; toast "Sharing: $(where)"; else toast "Sample Server could not start"; exit 1; fi ;;
-  stop) stop_; set_ enabled 0; /opt/launcher/bin/launcher-msd remove sample-server 2>/dev/null; toast "Sample Server off" ;;
+    if start; then toast "Sharing: $(where)"; else toast "Sample Server could not start"; exit 1; fi ;;
+  stop) stop_; /opt/launcher/bin/launcher-msd remove sample-server 2>/dev/null; toast "Sample Server off" ;;
   toggle) if running; then sh "$0" stop; else sh "$0" start; fi ;;
   status) if running; then toast "Sharing: $(where)$( [ "$(get password)" = on ] && echo ", user $USER_NAME")"
           else toast "Sample Server is off"; fi ;;
@@ -132,13 +132,10 @@ case "$1" in
   address) address ;;
   msd-pre) if running; then stop_; touch "$RUN.suspended"; fi ;;
   msd-post) if [ -f "$RUN.suspended" ]; then rm -f "$RUN.suspended"; start; fi ;;
-  boot)  # in the background, once Wi-Fi (or Ethernet) has an address: never hold up the rest of power-on
-    rm -f "$RUN.suspended"
-    [ "$(get enabled)" = 1 ] || exit 0
-    (i=0; while [ -z "$(address)" ] && [ $i -lt 120 ]; do sleep 1; i=$((i + 1)); done
-     [ -n "$(address)" ] && start || say "no network at power-on: not sharing") </dev/null >/dev/null 2>&1 &
-    ;;
-  halt) stop_ ;;
+  boot)  # sharing is always off after a restart: someone has to turn it on (a leftover enabled=1 is cleared)
+    rm -f "$RUN.suspended"; [ "$(get enabled)" = 0 ] || set_ enabled 0
+    /opt/launcher/bin/launcher-msd remove sample-server 2>/dev/null ;;
+  halt) stop_; /opt/launcher/bin/launcher-msd remove sample-server 2>/dev/null ;;  # the mass-storage hook only while sharing
   *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 exit 0

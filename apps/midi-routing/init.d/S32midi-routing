@@ -9,6 +9,7 @@ PIDFILE=/var/run/ble-midid.pid
 case "$1" in
 start)
   [ -x "$APP/ble-midid" ] && [ -e /sys/class/bluetooth/hci0 ] || exit 0
+  /opt/launcher/bin/launcher-safemode 2>/dev/null && { echo "midi-routing: CTRL held at power-on, not started"; exit 0; }
   printf "Starting BLE MIDI: "
   APP_DATA=/opt/launcher/data/midi-routing start-stop-daemon -b -S -m -p "$PIDFILE" -x "$APP/ble-midid"
   echo "OK"

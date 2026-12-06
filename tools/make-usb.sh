@@ -15,7 +15,7 @@ VER=$(cat "$L/VERSION")
 rm -rf "$OUT"
 mkdir -p "$OUT/launcher/bin" "$OUT/launcher/lib" "$OUT/apps"
 cp "$L/scripts/s4diagnostics" "$OUT/"
-cp "$B/launcher" "$B/s4-overlay" "$L/scripts/launcher-pkg" "$L/scripts/launcher-ctl" "$L/scripts/launcher-msd" "$OUT/launcher/bin/"
+cp "$B/launcher" "$B/s4-overlay" "$L/scripts/launcher-pkg" "$L/scripts/launcher-ctl" "$L/scripts/launcher-msd" "$L/scripts/launcher-safemode" "$OUT/launcher/bin/"
 cp "$B/libs4hook.so" "$OUT/launcher/lib/"
 cp "$L/scripts/install.sh" "$L/scripts/S30s4" "$L/scripts/S30s4.stock" "$L/scripts/uninstall.sh" "$L/VERSION" "$OUT/launcher/"
 # Every app in apps/ is bundled, except those listed here (only after agreeing to keep one out of the bundle).
@@ -37,3 +37,13 @@ rm -f "$ZIP"
 (cd "$OUT" && zip -qrX "$ZIP" . -x '.*' -x '*/.*')
 echo "Launcher v$VER USB contents: $OUT"
 echo "Zip: $ZIP"
+
+# The removal stick: takes the Launcher off an S-4 even if its menu doesn't work (see scripts/remove/s4diagnostics).
+ROUT="$(dirname "$OUT")/launcher-remove"
+rm -rf "$ROUT"; mkdir -p "$ROUT"
+cp "$L/scripts/remove/s4diagnostics" "$L/scripts/S30s4.stock" "$ROUT/"
+cp "$L/docs/REMOVE-README.txt" "$ROUT/README.txt"
+RZIP="$(dirname "$OUT")/launcher-remove-v$VER.zip"
+rm -f "$RZIP"
+(cd "$ROUT" && zip -qrX "$RZIP" . -x '.*')
+echo "Removal zip: $RZIP"

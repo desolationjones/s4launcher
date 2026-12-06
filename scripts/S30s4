@@ -13,10 +13,12 @@ start_factory() {
 }
 
 start() {
-  if ctrl-button-check; then
+  # CTRL held at power-on: nothing starts (launcher-safemode remembers it for this boot; the factory check if it's
+  # missing)
+  if [ -x /opt/launcher/bin/launcher-safemode ]; then /opt/launcher/bin/launcher-safemode; else ctrl-button-check; fi && {
     echo "CTRL held at power-on: nothing started."
     return
-  fi
+  }
   if [ ! -x "$LAUNCHER" ]; then
     printf "Starting S4 (Launcher missing): "
     start_factory

@@ -170,6 +170,9 @@ makes the S-4 worse for someone who doesn't use a feature.
   [docs/app-format.md](docs/app-format.md).
 - **Files on `/data`** (samples, projects): an app that keeps them open must hook USB mass storage with
   `launcher-msd`, so it closes them before the S-4 hands the partition to a computer (see docs/app-format.md).
+- **Safe mode:** a service's `start` first runs `/opt/launcher/bin/launcher-safemode` and does nothing if it exits 0
+  (CTRL held at power-on), so one broken app can't keep the S-4 from starting:
+  `/opt/launcher/bin/launcher-safemode 2>/dev/null && { echo "myapp: CTRL held at power-on, not started"; exit 0; }`
 - **Services:** `init.d/S##name` with `start-stop-daemon` and a pid file in `/var/run/`; a status file in
   `/tmp/<app>.status` (key=value) for the screen app; a log in `/tmp/<app>.log`; SIGHUP reloads settings.
 - **Settings** live in `$APP_DATA` as small key=value files, written atomically (write a `.tmp`, rename, `sync`).

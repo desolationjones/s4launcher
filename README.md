@@ -11,12 +11,14 @@ into the S-4, and run actions with button chords, even while the S-4 app is play
 [Sample Server](#sample-server) · [Audio Routing](#audio-routing) · [MIDI Routing](#midi-routing) ·
 [Hotkeys](#hotkeys) · [Terminal](#terminal) ·
 [Messages, prompts and the task switcher](#messages-prompts-and-the-task-switcher) ·
-[Installing more apps](#installing-more-apps) · [Removing the Launcher](#removing-the-launcher) ·
-[Troubleshooting](#troubleshooting) · [For developers](#for-developers)
+[Installing more apps](#installing-more-apps) · [What the Launcher changes](#what-the-launcher-changes-on-the-s-4) ·
+[Removing the Launcher](#removing-the-launcher) · [Troubleshooting](#troubleshooting) ·
+[How it's made and tested](#how-its-made-and-tested) · [For developers](#for-developers)
 
 ## Installing
 
-You need a USB drive formatted as FAT32 and the Launcher zip (`launcher-usb-vX.Y.Z.zip`).
+You need a USB drive formatted as FAT32 and the Launcher zip (`launcher-usb-vX.Y.Z.zip`) from the
+[Releases page](https://github.com/desolationjones/s4launcher/releases).
 
 1. Unzip it onto the root of the drive, so that `s4diagnostics`, `launcher/` and `apps/` are at the top level.
 2. Optional: to join a Wi-Fi network during the install, open `s4diagnostics` in a text editor, fill in `WIFI_SSID`
@@ -37,6 +39,8 @@ in a drive with the version that is already installed changes nothing.
 
 At power-on the S-4 shows the Launcher menu: the S-4 app first, then the other installed apps. If you do nothing,
 the default app (the S-4 app, unless you choose another) loads after 5 seconds. Any input stops the countdown.
+
+<img src="docs/images/launcher.png" width="480" alt="The Launcher menu">
 
 ### Controls
 
@@ -62,7 +66,9 @@ shape buttons (TRIANGLE, SQUARE, HEXAGON, CIRCLE), and Shift + F1 to F4 are the 
 - **Install, update and remove apps** from USB drives: see [Installing more apps](#installing-more-apps).
 - **Options** also shows the installed libraries (and removes unused ones), the background services that apps added,
   the log, an update of the Launcher itself from a newer copy on a USB drive, and **Restore factory boot**.
-- **Skip everything:** holding CTRL while the S-4 starts still starts nothing, as on a factory S-4.
+- **Safe mode:** hold CTRL while the S-4 starts, as on a factory S-4. Nothing from the Launcher starts (not the menu
+  and not any app's background service), and neither does the S-4 app. Use it if something the Launcher added
+  keeps the S-4 from starting properly, then remove the Launcher or the app.
 
 ### Hotkey actions
 
@@ -74,6 +80,8 @@ Go to the Launcher · Task switcher (see [Hotkeys](#hotkeys)). Every installed a
 
 Joins a Wi-Fi network from the S-4 itself, with the on-screen keyboard or a USB keyboard. The S-4 remembers the
 networks it has joined.
+
+<img src="docs/images/wifi-setup.png" width="480" alt="Wireless Setup scanning for networks">
 
 ### Controls
 
@@ -111,6 +119,8 @@ Wireless file sharing: open the S-4's samples and projects from a Mac or PC on t
 delete files as if the S-4 were a network drive. No cable and no USB mass storage mode, and the S-4 app keeps running.
 It is off until you turn it on.
 
+<img src="docs/images/sample-server.png" width="480" alt="Sample Server sharing with guest access">
+
 ### Controls
 
 | Control | Does | With MOD held |
@@ -126,7 +136,7 @@ The password is typed with the on-screen keyboard (see [Wireless Setup](#wireles
 ### Features
 
 - **Sample Server:** shares the S-4's whole data partition, the same files USB mass storage shows (SAMPLES, PROJECTS
-  and the S-4's settings), as a network share called **S-4**. It stays on after a restart until you turn it off.
+  and the S-4's settings), as a network share called **S-4**. It is off after every restart: sharing only starts when you turn it on.
 - **Connecting:** the screen shows the address. On a Mac, the S-4 appears under **Network** in the Finder, or use
   Go › Connect to Server with `smb://` and the address shown. On Windows, type `\\` and the address, then `\S-4`, in
   File Explorer's address bar.
@@ -148,6 +158,8 @@ Start sharing · Stop sharing · Start or stop sharing · Show the address.
 Chooses which S-4 signals go to each of the 10 USB audio channels to your computer, and where the 10 USB channels
 from your computer go. It also improves the sound of USB audio interfaces plugged into the S-4. Your routing stays in
 place whenever the S-4 app or its audio restarts.
+
+<img src="docs/images/audio-routing.png" width="480" alt="Audio Routing">
 
 ### Controls
 
@@ -194,6 +206,8 @@ Plays Bluetooth MIDI (BLE MIDI) devices, such as the OP-1 Field, into the S-4 ap
 arrive as if they came in through the S-4's DIN or USB MIDI input. Bluetooth is off on a factory S-4 and stays off
 until you turn it on here.
 
+<img src="docs/images/midi-routing.png" width="480" alt="MIDI Routing">
+
 ### Controls
 
 | Control | Does | With MOD held |
@@ -229,6 +243,8 @@ Runs an action when you hold a chord of buttons together for a moment: go back t
 switcher, open an app, or run one of an app's actions. Hotkeys work in the Launcher, in its apps and inside the S-4
 app, which keeps playing.
 
+<img src="docs/images/hotkeys.png" width="480" alt="Hotkeys with a few chords set up">
+
 ### Controls
 
 | Control | Does | With MOD held |
@@ -247,15 +263,7 @@ cancels.
 - **Chords** are held for about half a second and fire once per press. Each one shows a short message saying what it
   did. They use buttons that only change pages in the S-4 app (PROJECT, CONFIG, PERFORM and the five device
   buttons), so the worst that can happen there is a page change.
-- **Default chords:**
-
-  | Chord | Action |
-  |---|---|
-  | PROJECT + CONFIG + PERFORM | Task switcher |
-  | PROJECT + CONFIG + MATERIAL | Audio Routing: load slot 1 |
-  | PROJECT + CONFIG + GRANULAR | Audio Routing: load slot 2 |
-  | PROJECT + CONFIG + FILTER | Audio Routing: load slot 3 |
-  | CONFIG + PERFORM | Show a test message |
+- **Default chord:** PROJECT + CONFIG + PERFORM opens the task switcher. Every other chord is yours to set up.
 
 - **Hotkeys and overlays in the S-4 app** (on by default): lets hotkeys, messages and the task switcher work inside
   the S-4 app. Turned off, the S-4 app runs exactly as it was shipped. Takes effect the next time the S-4 app starts.
@@ -293,6 +301,8 @@ screen, including the S-4 app. A question shows its answers above the shape butt
 you want, or the select knob for the HEXAGON answer. If nobody answers, the question picks its safe default after a
 while (for example **Cancel** after 30 seconds).
 
+<img src="docs/images/switcher.png" width="480" alt="The task switcher over the Launcher menu">
+
 The **task switcher** (PROJECT + CONFIG + PERFORM by default) opens over the app in front, which keeps running
 underneath. It lists the apps and every action you can run now. Running an action leaves you where you are; switching
 to another app or the Launcher closes the app in front, after asking first, because two apps can't share the screen.
@@ -308,11 +318,36 @@ on the drive gets a green dot, and loading it asks whether to update first.
 For a drive that only carries apps, leave out `s4diagnostics`: a drive with that file always stops the S-4 app and
 runs the Launcher installer.
 
+## What the Launcher changes on the S-4
+
+Everything the Launcher and its apps change, and how each change is undone. Removing an app undoes its own changes;
+the [removal stick](#removing-the-launcher) undoes all of them. Your samples, projects and the S-4 app's files are
+never changed.
+
+| What | When | Undone by |
+|---|---|---|
+| `/opt/launcher`: the Launcher, its apps, their settings and logs | Always | Removing the Launcher |
+| `/etc/init.d/S30s4`, the script that starts the S-4 app, replaced so the menu starts first (the original is kept) | Always | Options › Restore factory boot |
+| Boot services in `/etc/init.d`: Audio Routing (keeps the routing), Hotkeys (listens for chords), MIDI Routing (only does anything while Bluetooth is on), Sample Server (only stops sharing at shutdown) | While each app is installed | Removing the app; skipped in safe mode (CTRL) |
+| A library loaded into the S-4 app when it starts, for hotkeys, messages and the task switcher inside it (no file of the S-4 app is changed) | On by default; turn off in Hotkeys | Turning it off, or removing Hotkeys |
+| A second library loaded into the S-4 app, to add Bluetooth MIDI to its MIDI input | While Bluetooth is on in MIDI Routing | Turning Bluetooth off, or removing MIDI Routing |
+| `config.txt` on the S-4's boot partition: a line commented out, or added, each marked so it can be undone exactly | Bluetooth on (MIDI Routing), USB audio click fix (Audio Routing) | Turning the setting off, or removing the app |
+| `/usr/bin/msd` (USB mass storage) wrapped so apps can act around it (the original is kept as `msd.factory`) | While Sample Server is sharing, or the click fix is on | Stopping that; the original comes back by itself |
+| Audio connections and the USB audio bridge | Only the channels you set in Audio Routing; the bridge for USB audio interfaces is improved by default | Audio Routing's settings, or removing it |
+| The kernel's file server (`ksmbd`) and a network announcement | While Sample Server is sharing (off after every restart) | Stopping sharing |
+| Wi-Fi networks in `/persistent/wpa_supplicant.conf` (a backup of the original is kept) | When you add or forget a network, or fill in Wi-Fi in the installer | Forgetting the network in Wireless Setup |
+| An SSH key for `root` | Only if you put an `authorized_keys` file on the install drive | Removing it from `/persistent/authorized_keys` |
+
 ## Removing the Launcher
 
-**Options › Restore factory boot** puts back the S-4's own start-up, so the S-4 app starts directly as it did before.
-Removing an app (MOD + HEXAGON in the menu) also undoes everything that app changed, such as Bluetooth or the USB
-audio click fix.
+- **From the menu:** **Options › Restore factory boot** puts back the S-4's own start-up, so the S-4 app starts
+  directly as it did before. Removing an app (MOD + HEXAGON in the menu) also undoes everything that app changed, such
+  as Bluetooth or the USB audio click fix.
+- **With the removal stick** (`launcher-remove-vX.Y.Z.zip` on the [Releases page](https://github.com/desolationjones/s4launcher/releases)): takes the Launcher and all
+  its apps off the S-4 completely, even if the menu doesn't work. Unzip it onto a FAT32 USB drive and plug the drive
+  into the running S-4. If the S-4 doesn't start properly, switch it on while holding CTRL first (safe mode), then
+  plug in the drive. Your samples, projects and Wi-Fi networks are kept; the drive gets a log, and a report of the
+  S-4's state that you can attach to a bug report.
 
 An update of the S-4's own system (S-4 OS) replaces the Launcher too; install it again afterwards with the USB drive.
 
@@ -328,6 +363,26 @@ An update of the S-4's own system (S-4 OS) replaces the Launcher too; install it
   Sample Server must be on. Connect with the address shown on its screen if it isn't listed under Network.
 - **Bluetooth MIDI doesn't connect:** check that MIDI Routing shows Bluetooth **on** (a restart is needed after
   turning it on), switch Bluetooth MIDI on at your device, and try MOD + TRIANGLE (Reconnect).
+
+## How it's made and tested
+
+So you can decide for yourself whether to install it:
+
+- **Made with AI.** The Launcher and its apps were written with Claude (Anthropic's AI model) as the main programmer,
+  directed and tested by one S-4 owner, and every change was tried on a real S-4. The commit history says so
+  (`Co-Authored-By: Claude`).
+- **Tested on one S-4,** running S-4 OS 2.2 (system build Buildroot 2025.08.3-g4e15f7c7f), mostly over SSH: screen grabs, a virtual keyboard,
+  and recordings of the audio compared with and without the Launcher, plus hands-on use of the panel. What was
+  tested, and what wasn't yet, is listed in [NOTES.md](NOTES.md#build-and-test).
+- **Not tested:** other S-4 OS versions, other S-4 units, battery life with Wi-Fi and Bluetooth in use, and some
+  physical-button paths listed in NOTES.md. A Torso update to the S-4 OS removes the Launcher; reinstalling it on a
+  newer OS than the one above hasn't been tested.
+- **Designed to be undone:** each change is listed in [What the Launcher changes](#what-the-launcher-changes-on-the-s-4),
+  apps change nothing until you turn their features on, and the removal stick takes everything off.
+- **Problems found during testing** are written up in NOTES.md with their cause and fix. One example: Sample Server
+  sharing at power-on locked up the S-4's networking (a kernel deadlock), which is why sharing now never starts by
+  itself.
+- **Open source** (MIT; parts that use GPL libraries say so), so anyone can read exactly what it does.
 
 ## For developers
 

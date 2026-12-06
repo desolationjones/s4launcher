@@ -1,6 +1,7 @@
 #!/bin/sh
 #
-# Sample Server (Launcher app): file sharing, started at power-on if it was on (after S40network).
+# Sample Server (Launcher app): file sharing. Never starts sharing at power-on (someone has to turn it on);
+# stops it cleanly at shutdown.
 #
 
 APP=/opt/launcher/apps/sample-server
@@ -8,6 +9,7 @@ APP=/opt/launcher/apps/sample-server
 case "$1" in
 start)
   [ -f "$APP/sample-server-ctl" ] || exit 0
+  /opt/launcher/bin/launcher-safemode 2>/dev/null && { echo "sample-server: CTRL held at power-on, not started"; exit 0; }
   APP_DATA=/opt/launcher/data/sample-server sh "$APP/sample-server-ctl" boot >/dev/null 2>&1
   ;;
 stop)

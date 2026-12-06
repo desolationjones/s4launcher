@@ -9,6 +9,7 @@ PIDFILE=/var/run/hotkeys.pid
 case "$1" in
 start)
   [ -x "$APP/hotkeysd" ] || exit 0
+  /opt/launcher/bin/launcher-safemode 2>/dev/null && { echo "hotkeys: CTRL held at power-on, not started"; exit 0; }
   printf "Starting hotkeys: "
   APP_DATA=/opt/launcher/data/hotkeys start-stop-daemon -b -S -m -p "$PIDFILE" -x "$APP/hotkeysd"
   echo "OK"

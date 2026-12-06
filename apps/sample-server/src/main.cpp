@@ -279,7 +279,7 @@ private:
             }
         std::string desc;
         switch (sel_) {
-        case Sharing: desc = "Shares SAMPLES and PROJECTS on the network. Stays on after a restart."; break;
+        case Sharing: desc = "Shares SAMPLES and PROJECTS on the network. Off after a restart."; break;
         case Password: desc = passwordOn() ? "Only someone with the password can open the files."
                                            : "Off: anyone on the same network can open, change and delete the files."; break;
         case Pass: desc = "Used when a password is required. MOD + TRIANGLE makes up a new one."; break;

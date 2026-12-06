@@ -9,6 +9,7 @@ PIDFILE=/var/run/audio-routing.pid
 
 start() {
   [ -x "$APP/audio-routing-service" ] || return 0
+  /opt/launcher/bin/launcher-safemode 2>/dev/null && { echo "audio-routing: CTRL held at power-on, not started"; return 0; }
   sh "$APP/usbmode.sh" boot
   printf "Starting audio-routing: "
   APP_DATA=/opt/launcher/data/audio-routing start-stop-daemon -b -S -m -p "$PIDFILE" -x "$APP/audio-routing-service"

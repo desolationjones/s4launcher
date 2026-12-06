@@ -1,0 +1,14 @@
+#!/bin/sh
+# launcher-safemode: exit status 0 if CTRL was held at power-on, so nothing from the Launcher should start: not the
+# menu (S30s4) and not any app's boot service. As on a factory S-4, where CTRL at power-on starts nothing.
+#
+# Asks the factory ctrl-button-check once per boot and remembers the answer in /tmp (a tmpfs, empty at every boot),
+# so every boot script decides the same way whenever it runs. The first one to ask (S29zaudio-routing, if Audio
+# Routing is installed) sees CTRL as it is then.
+#   launcher-safemode           exit 0 = safe mode
+F=/tmp/launcher-safemode
+if [ ! -f "$F" ]; then
+  if command -v ctrl-button-check >/dev/null 2>&1 && ctrl-button-check; then echo 1 >"$F"; else echo 0 >"$F"; fi
+  [ "$(cat "$F")" = 1 ] && echo "$(date '+%Y-%m-%d %H:%M:%S') launcher: CTRL held at power-on, safe mode: nothing from the Launcher starts" >>/opt/launcher/log/launcher.log 2>/dev/null
+fi
+[ "$(cat "$F" 2>/dev/null)" = 1 ]

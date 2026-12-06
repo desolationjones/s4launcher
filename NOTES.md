@@ -145,8 +145,7 @@ been held for 0.4 s (once per press). Chords are in `/opt/launcher/data/hotkeys/
 app: `CHORD = launcher:home | launch:APPID | APPID:ACTIONID`, the last from an app's `action:` lines
 (`docs/app-format.md`). Each hotkey shows a short "Hotkey: …" toast. The offered chords use buttons that only change
 views in the S-4 app (PROJECT, CONFIG, PERFORM, the device buttons), so the worst side effect there is a page change.
-Defaults: CONFIG + PERFORM = test message, PROJECT + CONFIG + PERFORM = task switcher, PROJECT + CONFIG + MATERIAL /
-GRANULAR / FILTER = routing slots 1-3. While choosing an action the editor uses the whole row, and names that still
+Default (fresh installs only; 1.1.1 dropped the others): PROJECT + CONFIG + PERFORM = task switcher. While choosing an action the editor uses the whole row, and names that still
 don't fit scroll.
 
 **Task switcher** (`launcher:switcher`, `s4-overlay switcher`): a full-screen overlay over the app in front, which
@@ -211,15 +210,16 @@ and starts `ksmbd.mountd`. The share `S-4` is `/data` (the FAT partition USB mas
 `PROJECTS`, `settings.json`) with `force user = root` (FAT has no owners). Guest access is `map to guest = bad user`
 plus `guest ok = yes`. It also publishes `_smb._tcp` through the S-4's Avahi (`/etc/avahi/services/sample-server.service`,
 mode 644 because avahi-daemon runs as its own user; removed when sharing stops), so the Finder lists it under Network.
-`stop` runs `ksmbd.control -s` and unloads the module. Password changes restart the server: ksmbd takes its global settings (the guest mapping) only at start, so `ksmbd.control -r` is not enough. Boot service:
-`S41sample-server` (after `S40network`), which starts sharing if `enabled=1`, in the background once Wi-Fi or Ethernet
-has an address (up to 2 minutes), so it never holds up power-on.
+`stop` runs `ksmbd.control -s` and unloads the module. Password changes restart the server: ksmbd takes its global settings (the guest mapping) only at start, so `ksmbd.control -r` is not enough. Sharing is
+always off after a restart, so nobody shares the S-4's files without choosing to: the boot service
+`S41sample-server` only clears state at power-on (and a leftover `enabled=1` from earlier builds) and stops sharing
+cleanly at shutdown.
 
 **Load `ipv6` before `ksmbd`.** ksmbd's network-device notifier opens an IPv6 socket while holding the kernel's
 network locks; if that has to load the `ipv6` module, `inet6_init` waits on the same locks and the kernel deadlocks:
 Wi-Fi never connects and anything that touches the network (`ip addr`, `wpa_supplicant`, Wireless Setup's scan) hangs
-in D state. At power-on nothing has loaded `ipv6` yet (Avahi, `S50`, normally does), so Sample Server 1.0.0 hung every
-boot while sharing was on. `start` now runs `modprobe ipv6` first. The Sample Server screen runs its commands on a worker
+in D state. At power-on nothing has loaded `ipv6` yet (Avahi, `S50`, normally does), so a development build that resumed
+sharing at power-on hung every boot. `start` now runs `modprobe ipv6` first. The Sample Server screen runs its commands on a worker
 thread, so a stuck network shows "not responding" instead of freezing the screen.
 
 `/data` is mounted with `iocharset=ascii`, so names outside ASCII can't be stored. Measured over Wi-Fi from a Mac: about
@@ -292,6 +292,19 @@ Tested from a real USB drive on S-4 OS 2.2.0 (2026-11-30).
 Every step and error is logged with a `RESULT:` line at the end. The S-4 has no clock battery, so timestamps
 start at 1970 until the network sets the time.
 
+**Safe mode** (Launcher 1.4.1): `bin/launcher-safemode` asks the factory `ctrl-button-check` once per boot and keeps the
+answer in `/tmp/launcher-safemode` (tmpfs), so the Launcher's `S30s4` and every app's boot service decide the same way
+whichever runs first (`S29zaudio-routing` usually). Before 1.4.1 only `S30s4` checked CTRL, so app services still
+started in "start nothing" mode.
+
+**Removal stick** (`dist/launcher-remove/`, `launcher-remove-vVERSION.zip`, from `scripts/remove/s4diagnostics` and
+`S30s4.stock`): saves `launcher-report.txt` (processes, stuck tasks with kernel stacks, modules, `dmesg`, the Launcher
+log) to the drive, runs `uninstall.sh --purge` with a 120 s limit, then cleans up whatever is left directly: the stock
+`S30s4` (the saved original, else the stand-in), every `/etc/init.d` script marked "(Launcher app)", each app's own
+`uninstall:` step (30 s each; these undo `config.txt` changes), the msd wrapper, Sample Server's Avahi file and
+`/opt/launcher`. Every command has a time limit, so a stuck network or driver can't stop it. `S4-test` starts the stock
+`S30s4` afterwards, so the S-4 app comes back at once.
+
 Because `S4-test` stops the running app whenever a drive with `s4diagnostics` is inserted, use a drive without
 `s4diagnostics` to carry apps only. The Launcher notices drives being plugged in or removed while its menu is
 showing.
@@ -352,6 +365,13 @@ restart with sharing on (after the `ipv6` fix: on Wi-Fi and sharing 23 s into bo
 Setup 1.1.0 with a scan made to take 30 s (stuck message after 10 s, CIRCLE cancels, CIRCLE exits) and a normal scan.
 Not tested yet: Windows Explorer, a real USB mass-storage session while sharing, and the click fix's mass storage
 through the new hook.
+
+Launcher 1.4.1 (2026-12-06): the upgrade from 1.4.0 (every changed app updated, the user's settings kept); safe mode
+with the CTRL answer set by hand (all four app services and `S30s4` print "not started"; a real CTRL press at power-on
+is not tested yet); Sample Server off after a restart, its mass-storage hook gone with it; the removal stick from a
+copied drive (`launcher-remove.log`: every app uninstalled, the stock `S30s4` back, only factory boot scripts left, the
+factory `/usr/bin/msd`, no `/opt/launcher`, the S-4 app started), then a fresh install (no msd wrapper, only the task
+switcher chord), the user's settings put back and a restart with Bluetooth on. README screenshots by `drmgrab`.
 
 Not yet tested: hotkeys and prompts with the physical buttons, the app scan from a real USB drive, holding CIRCLE at power-on, joining a new
 network from Wireless Setup, a real USB keyboard, the mass-storage round trip in xHCI mode, and switching the OP-1's

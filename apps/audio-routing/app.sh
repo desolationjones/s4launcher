@@ -2,11 +2,11 @@
 # === LAUNCHER APP ===
 # id: audio-routing
 # name: Audio Routing
-# version: 1.2.2
+# version: 1.2.3
 # description: Choose which S-4 signals go to which USB audio channels; optional USB audio click fix.
 # exec: ./audio-routing
 # mode: foreground
-# requires: launcher>=1.4.0
+# requires: launcher>=1.4.1
 # services: S29zaudio-routing
 # install: sh ./usbmode.sh msd-sync
 # uninstall: sh ./usbmode.sh restore

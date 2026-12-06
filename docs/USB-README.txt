@@ -12,8 +12,9 @@ Launcher for the Torso S-4: USB installer
    version changes nothing (add a file named FORCE in the launcher folder to reinstall).
 
 After installing, the S-4 shows the Launcher at power-on and loads the default app (S-4 factory)
-after 5 seconds. Hold CTRL at power-on to start nothing (as before). To undo: Launcher > Options
-(CIRCLE) > Restore factory boot.
+after 5 seconds. Hold CTRL at power-on to start nothing (safe mode: no Launcher, no app services,
+no S-4 app). To undo: Launcher > Options (CIRCLE) > Restore factory boot, or the removal stick
+(launcher-remove zip), which takes everything off even if the menu doesn't work.
 
 Bundled apps: Wireless Setup, Sample Server (open the S-4's samples and projects from a computer over
 Wi-Fi), Terminal (needs a USB keyboard), Audio Routing (USB channel order, better sound with USB audio

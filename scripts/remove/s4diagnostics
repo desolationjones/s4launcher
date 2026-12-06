@@ -1,0 +1,88 @@
+#!/bin/sh
+# Launcher removal stick for the Torso S-4: takes the Launcher and all its apps off the S-4, even if the Launcher's
+# own menu doesn't work, and puts back the S-4's own start-up.
+#
+# Copy this file and S30s4.stock to the root of a FAT32 USB drive, then plug the drive into the S-4 while it
+# is switched on. The S-4 runs this file by itself with its app stopped and starts the S-4 app again afterwards.
+# launcher-remove.log on the drive says what happened, and launcher-report.txt records the S-4's state before the
+# removal (useful in a bug report).
+#
+# Your samples, projects and Wi-Fi networks are not touched. The Launcher's own settings (hotkeys, routing slots,
+# app settings) are deleted.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH
+STICK=$(cd "$(dirname "$0")" && pwd)
+ROOT=/opt/launcher
+LOG="$STICK/launcher-remove.log"
+( : >>"$LOG" ) 2>/dev/null || LOG=/tmp/launcher-remove.log
+log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" | tee -a "$LOG"; }
+limit() {  # limit SECONDS CMD...: run CMD, give up waiting after SECONDS (a stuck command is left behind and noted)
+  s=$1; shift
+  "$@" >>"$LOG" 2>&1 &
+  p=$!; i=0
+  while kill -0 $p 2>/dev/null && [ $i -lt $((s * 10)) ]; do sleep 0.1; i=$((i + 1)); done
+  if kill -0 $p 2>/dev/null; then kill -9 $p 2>/dev/null; log "  (no answer after $s s, moving on)"; return 124; fi
+  wait $p
+}
+splash() { [ -x "$ROOT/bin/launcher" ] && limit 5 "$ROOT/bin/launcher" --splash "$1" --seconds 3; }
+
+log "==== Launcher removal ===="
+[ -x /usr/bin/S4-service ] || { log "this does not look like an S-4 (no /usr/bin/S4-service): nothing done"; exit 1; }
+
+# 1. a report of the current state, before anything changes
+{
+  echo "### $(date) / up $(cut -d' ' -f1 /proc/uptime) s"
+  echo "### Launcher $(cat $ROOT/VERSION 2>/dev/null)"; ls $ROOT/apps 2>/dev/null
+  echo "### processes"; ps -o pid,stat,args 2>/dev/null
+  for p in /proc/[0-9]*; do
+    case "$(sed -n 's/^State:\t//p' $p/status 2>/dev/null)" in
+      D*) echo "### stuck (D state): $(tr '\0' ' ' <$p/cmdline) ($p)"; cat $p/stack 2>/dev/null ;;
+    esac
+  done
+  echo "### modules"; lsmod 2>/dev/null
+  echo "### kernel log"; dmesg 2>/dev/null | tail -n 200
+  echo "### Launcher log"; tail -n 100 $ROOT/log/launcher.log 2>/dev/null
+} >"$STICK/launcher-report.txt" 2>&1
+log "saved launcher-report.txt"
+
+# 2. the Launcher's own removal: restores the S-4's start-up and runs every app's uninstall (Bluetooth, USB audio
+#    click fix, mass-storage hooks, boot services, hotkeys in the S-4 app)
+if [ -x "$ROOT/uninstall.sh" ]; then
+  splash "Removing the Launcher and its apps. Don't unplug the drive."
+  log "running $ROOT/uninstall.sh --purge"
+  limit 120 sh "$ROOT/uninstall.sh" --purge && log "uninstall.sh finished" || log "uninstall.sh did not finish: cleaning up directly"
+fi
+
+# 3. whatever is left (a broken or half-removed Launcher)
+if grep -q LAUNCHER_INIT /etc/init.d/S30s4 2>/dev/null; then
+  if [ -f "$ROOT/S30s4.factory" ] && grep -q S4-service "$ROOT/S30s4.factory"; then
+    cp "$ROOT/S30s4.factory" /etc/init.d/S30s4
+  else
+    # the Launcher's stand-in for the stock script (next to this file): starts the S-4 app unless CTRL is held
+    cp "$STICK/S30s4.stock" /etc/init.d/S30s4
+  fi
+  chmod 755 /etc/init.d/S30s4
+  log "restored /etc/init.d/S30s4"
+fi
+for f in /etc/init.d/S*; do
+  grep -q "(Launcher app)" "$f" 2>/dev/null || continue
+  limit 10 sh "$f" stop
+  rm -f "$f" && log "removed boot service $f"
+done
+if grep -q -e launcher-msd -e 'audio-routing: msd wrapper' /usr/bin/msd 2>/dev/null && [ -f /usr/bin/msd.factory ]; then
+  mv /usr/bin/msd.factory /usr/bin/msd && log "restored /usr/bin/msd"
+fi
+[ -f /etc/avahi/services/sample-server.service ] && rm -f /etc/avahi/services/sample-server.service && avahi-daemon -r 2>/dev/null
+if [ -d "$ROOT" ]; then
+  # each app's own uninstall step (undoes its config.txt changes: Bluetooth, the USB audio click fix)
+  for a in "$ROOT"/apps/*/app.sh; do
+    [ -f "$a" ] || continue
+    d=$(dirname "$a"); id=$(basename "$d")
+    u=$(sed -n '/^# === LAUNCHER APP ===/,/^# === END ===/s/^#[[:space:]]*uninstall:[[:space:]]*//p' "$a" | head -n 1 | tr -d '\r')
+    [ -n "$u" ] || continue
+    log "app $id: $u"
+    (cd "$d" && export APP_DATA="$ROOT/data/$id" && limit 30 sh -c "$u")
+  done
+  rm -rf "$ROOT" && log "removed $ROOT"
+fi
+sync
+log "RESULT: the Launcher is removed; the S-4 app starts now and at every power-on, as shipped"

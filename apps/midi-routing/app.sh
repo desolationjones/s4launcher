@@ -2,11 +2,11 @@
 # === LAUNCHER APP ===
 # id: midi-routing
 # name: MIDI Routing
-# version: 1.0.1
+# version: 1.0.2
 # description: Bluetooth (BLE) MIDI devices such as the OP-1 Field, played into the S-4 app through its DIN or USB input.
 # exec: ./midi-routing
 # mode: foreground
-# requires: launcher>=1.3.0
+# requires: launcher>=1.4.1
 # services: S32midi-routing
 # install: sh ./app.sh install
 # uninstall: sh ./app.sh uninstall
