@@ -66,9 +66,11 @@ shape buttons (TRIANGLE, SQUARE, HEXAGON, CIRCLE), and Shift + F1 to F4 are the 
 - **Install, update and remove apps** from USB drives: see [Installing more apps](#installing-more-apps).
 - **Options** also shows the installed libraries (and removes unused ones), the background services that apps added,
   the log, an update of the Launcher itself from a newer copy on a USB drive, and **Restore factory boot**.
-- **Safe mode:** hold CTRL while the S-4 starts, as on a factory S-4. Nothing from the Launcher starts (not the menu
-  and not any app's background service), and neither does the S-4 app. Use it if something the Launcher added
-  keeps the S-4 from starting properly, then remove the Launcher or the app.
+- **Safe mode:** hold CTRL while the S-4 starts. The S-4 starts its own **recovery mode** (Torso's: "Recovery mode,
+  Waiting for USB Connection...", for installing S-4 OS updates over USB), and nothing from the Launcher starts: not
+  the menu and not any app's background service. Use it if something the Launcher added keeps the S-4 from starting
+  properly, then remove the Launcher with the [removal stick](#removing-the-launcher). Switch the S-4 off and on
+  again to leave recovery mode.
 
 ### Hotkey actions
 
@@ -192,7 +194,8 @@ it, and CIRCLE cancels.
 - **USB audio click fix:** drives the USB-C port with a different controller, which can reduce clicks with USB audio
   interfaces plugged into the S-4. While it is on, the S-4 can't be connected to a computer as a USB device (audio,
   MIDI, mass storage); choosing USB mass storage on the S-4 restarts it in the normal mode for that session. Takes
-  effect after a restart.
+  effect after a restart. Turn it off before using the S-4's recovery mode (CTRL at power-on), which needs the port
+  to reach a computer.
 
 ### Hotkey actions
 
@@ -345,8 +348,8 @@ never changed.
   as Bluetooth or the USB audio click fix.
 - **With the removal stick** (`launcher-remove-vX.Y.Z.zip` on the [Releases page](https://github.com/desolationjones/s4launcher/releases)): takes the Launcher and all
   its apps off the S-4 completely, even if the menu doesn't work. Unzip it onto a FAT32 USB drive and plug the drive
-  into the running S-4. If the S-4 doesn't start properly, switch it on while holding CTRL first (safe mode), then
-  plug in the drive. Your samples, projects and Wi-Fi networks are kept; the drive gets a log, and a report of the
+  into the running S-4. If the S-4 doesn't start properly, switch it on while holding CTRL first (recovery mode, with
+  nothing from the Launcher running), then plug in the drive. Your samples, projects and Wi-Fi networks are kept; the drive gets a log, and a report of the
   S-4's state that you can attach to a bug report.
 
 An update of the S-4's own system (S-4 OS) replaces the Launcher too; install it again afterwards with the USB drive.

@@ -1,6 +1,8 @@
 #!/bin/sh
 # launcher-safemode: exit status 0 if CTRL was held at power-on, so nothing from the Launcher should start: not the
-# menu (S30s4) and not any app's boot service. As on a factory S-4, where CTRL at power-on starts nothing.
+# menu (S30s4), not any app's boot service, and no app hook around USB mass storage. On a factory S-4, CTRL at
+# power-on starts the S-4's own recovery mode (S25recovery: waits for a computer over USB, then mass storage for S-4
+# OS updates) instead of the S-4 app; the Launcher stays out of its way.
 #
 # Asks the factory ctrl-button-check once per boot and remembers the answer in /tmp (a tmpfs, empty at every boot),
 # so every boot script decides the same way whenever it runs. The first one to ask (S29zaudio-routing, if Audio

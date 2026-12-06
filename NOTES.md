@@ -294,7 +294,12 @@ start at 1970 until the network sets the time.
 
 **Safe mode** (Launcher 1.4.1): `bin/launcher-safemode` asks the factory `ctrl-button-check` once per boot and keeps the
 answer in `/tmp/launcher-safemode` (tmpfs), so the Launcher's `S30s4` and every app's boot service decide the same way
-whichever runs first (`S29zaudio-routing` usually). Before 1.4.1 only `S30s4` checked CTRL, so app services still
+whichever runs first (`S29zaudio-routing` usually). On a factory S-4, CTRL at power-on doesn't just skip the S-4
+app: `S25recovery` starts Torso's recovery mode (`S4-recovery`: a splash, "Waiting for USB connection...", then
+`msd` for S-4 OS updates, or `install-update` if `/data/S-4-OS*` exists). In safe mode `launcher-msd run` calls
+`msd.factory` directly, so no app hook gets involved. With Audio Routing's click fix on, the USB-C port is in host
+mode from `config.txt`, so recovery mode can't see a computer: turn the fix off (or use the removal stick) first.
+Before 1.4.1 only `S30s4` checked CTRL, so app services still
 started in "start nothing" mode.
 
 **Removal stick** (`dist/launcher-remove/`, `launcher-remove-vVERSION.zip`, from `scripts/remove/s4diagnostics` and
@@ -367,8 +372,8 @@ Not tested yet: Windows Explorer, a real USB mass-storage session while sharing,
 through the new hook.
 
 Launcher 1.4.1 (2026-12-06): the upgrade from 1.4.0 (every changed app updated, the user's settings kept); safe mode
-with the CTRL answer set by hand (all four app services and `S30s4` print "not started"; a real CTRL press at power-on
-is not tested yet); Sample Server off after a restart, its mass-storage hook gone with it; the removal stick from a
+with the CTRL answer set by hand (all four app services and `S30s4` print "not started"), then a real CTRL press at
+power-on (Torso's recovery mode on screen, `/tmp/launcher-safemode` = 1, none of the Launcher's processes running); Sample Server off after a restart, its mass-storage hook gone with it; the removal stick from a
 copied drive (`launcher-remove.log`: every app uninstalled, the stock `S30s4` back, only factory boot scripts left, the
 factory `/usr/bin/msd`, no `/opt/launcher`, the S-4 app started), then a fresh install (no msd wrapper, only the task
 switcher chord), the user's settings put back and a restart with Bluetooth on. README screenshots by `drmgrab`.

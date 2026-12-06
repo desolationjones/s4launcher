@@ -61,6 +61,8 @@ case "$1" in
     ;;
   run)
     shift
+    # safe mode (CTRL at power-on): the factory recovery mode calls msd for S-4 OS updates; no app gets involved
+    /opt/launcher/bin/launcher-safemode 2>/dev/null && exec /usr/bin/msd.factory "$@"
     for f in $(hooks hook); do s=$(cat "$f"); [ -f "$s" ] && sh "$s" msd-pre >&2; done
     r=$(hooks replace | head -n 1)
     if [ -n "$r" ] && [ -f "$(cat "$r")" ]; then

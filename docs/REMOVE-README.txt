@@ -13,5 +13,5 @@ when the Launcher's menu doesn't (for the normal way, use Launcher > Options > R
 
 Your samples, projects and Wi-Fi networks are kept. The Launcher's own settings are deleted.
 
-If the S-4 hangs while starting up, switch it on while holding CTRL: nothing from the Launcher
-starts (and neither does the S-4 app). Then plug in this drive.
+If the S-4 hangs while starting up, switch it on while holding CTRL: the S-4 starts its own recovery
+mode ("Waiting for USB Connection...") and nothing from the Launcher runs. Then plug in this drive.
