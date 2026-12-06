@@ -107,6 +107,20 @@ The library is loaded into `S4-service` (python) and everything it starts, so it
 named `S4` (check `/proc/self/comm`), must not block or hold locks across the app's own calls, and takes effect the
 next time the S-4 app starts. MIDI Routing's `libs4midi.so` is an example.
 
+## USB mass storage
+
+When the user chooses USB mass storage, the S-4 unmounts `/data` and hands the partition to a computer. An app that
+keeps files on `/data` open (a file server, a recorder) must close them first, or the partition can be corrupted. From
+Launcher 1.4.0, register a hook while the app has files open, and remove it when it no longer does:
+
+```sh
+/opt/launcher/bin/launcher-msd add my-app "$APP_DIR/my-app-ctl"     # runs: sh my-app-ctl msd-pre / msd-post
+/opt/launcher/bin/launcher-msd remove my-app
+```
+
+`msd-pre` must not return until the files are closed. `launcher-msd replace` swaps the whole mass-storage step for an
+app's own (Audio Routing uses it in USB host mode). See NOTES.md.
+
 ## Rules for apps that change the system
 
 - Undo every change outside `APP_DIR` / `APP_DATA` in `uninstall:` (patched system files, `config.txt` lines,

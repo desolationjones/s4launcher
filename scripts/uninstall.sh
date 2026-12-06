@@ -18,6 +18,8 @@ if [ "$1" = "--purge" ]; then
     grep -q '^# *system: *yes' "$a" && continue
     "$ROOT/bin/launcher-pkg" remove "$id"
   done
+  # the mass-storage wrapper goes when the last app hook does; make sure the factory script is back
+  [ -x "$ROOT/bin/launcher-msd" ] && rm -f "$ROOT"/msd.d/* && "$ROOT/bin/launcher-msd" remove none
   cd / && rm -rf "$ROOT"
   sync
   echo "removed $ROOT"

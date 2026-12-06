@@ -31,3 +31,16 @@ Used by the MIDI Routing app (NOTES.md).
 - The OP-1 Field is a BLE MIDI peripheral with a random address, MIDI characteristic value handle `0x0021`, and needs
   no pairing. Connecting takes about 2 s.
 
+## Storage and file sharing (investigated 2026-12-05)
+
+Used by the Sample Server app (NOTES.md).
+
+- Partitions on the eMMC: `p1` `/persistent` (FAT, survives OS updates), `p2`/`p3` boot slots, `p5`-`p7` root file
+  systems and `/factory`, `p8` `/data` (FAT, about 4 GB): `SAMPLES/` (`BOUNCES`, `COMPS`, `RECORDINGS`, `SONGS`),
+  `PROJECTS/`, `settings.json`. `/data` is mounted `rw,dirsync,flush,iocharset=ascii`.
+- USB mass storage (`/usr/bin/msd`, started from the S-4 app) unmounts `/data`, runs `S4-usb msd-start`, waits for
+  the computer to eject, then remounts `/data` and runs `install-sounds`. It first checks `check-usb` (the gadget
+  controller's state) and exits if no computer is attached.
+- The kernel ships `ksmbd.ko` (SMB server) and `cifs.ko` (client), and the NLS modules. There is no Samba.
+- `avahi-daemon` runs (announcing `buildroot.local` with `_ssh._tcp` and `_sftp-ssh._tcp`) and reads
+  `/etc/avahi/services/*.service` as the `avahi` user; `avahi-daemon -r` reloads them.

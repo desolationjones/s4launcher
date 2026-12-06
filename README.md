@@ -1,14 +1,15 @@
 # S-4 Launcher
 
-A boot menu and a set of apps for the Torso S-4: join Wi-Fi from the S-4 itself, choose what goes to and comes from
-your computer over USB audio, play Bluetooth MIDI controllers into the S-4, and run actions with button chords, even
-while the S-4 app is playing.
+A boot menu and a set of apps for the Torso S-4: join Wi-Fi from the S-4 itself, manage your samples from a computer
+over the network, choose what goes to and comes from your computer over USB audio, play Bluetooth MIDI controllers
+into the S-4, and run actions with button chords, even while the S-4 app is playing.
 
 > **Unofficial.** The Launcher is not made or supported by Torso Electronics. It changes how the S-4 starts up, and
 > it can be removed again at any time (see [Removing the Launcher](#removing-the-launcher)). Use it at your own risk.
 
 **Contents:** [Installing](#installing) · [The Launcher menu](#the-launcher-menu) · [Wireless Setup](#wireless-setup) ·
-[Audio Routing](#audio-routing) · [MIDI Routing](#midi-routing) · [Hotkeys](#hotkeys) · [Terminal](#terminal) ·
+[Sample Server](#sample-server) · [Audio Routing](#audio-routing) · [MIDI Routing](#midi-routing) ·
+[Hotkeys](#hotkeys) · [Terminal](#terminal) ·
 [Messages, prompts and the task switcher](#messages-prompts-and-the-task-switcher) ·
 [Installing more apps](#installing-more-apps) · [Removing the Launcher](#removing-the-launcher) ·
 [Troubleshooting](#troubleshooting) · [For developers](#for-developers)
@@ -82,7 +83,7 @@ networks it has joined.
 | TRIANGLE | Up | Scan again |
 | SQUARE | Down | |
 | HEXAGON | Connect to the network | Forget a saved network |
-| CIRCLE | Exit | |
+| CIRCLE | Exit (while scanning or connecting: cancel) | |
 
 **On-screen keyboard:** turn the select knob or P1 to move through the characters, P2 to move a row at a time, and
 press the select knob or HEXAGON to type a character. TRIANGLE deletes, SQUARE switches between letters, capitals and
@@ -95,10 +96,50 @@ types directly.
 - Joins open and password-protected networks, and hidden networks (choose **Hidden network ...** at the end of the
   list).
 - Saved networks are kept when the S-4's system is updated.
+- Scanning, saving and connecting never lock up the screen: CIRCLE cancels the wait. If Wi-Fi doesn't answer for 10
+  seconds, a message says so; restart the S-4 if it keeps happening.
 
 ### Hotkey actions
 
 None.
+
+## Sample Server
+
+### Overview
+
+Wireless file sharing: open the S-4's samples and projects from a Mac or PC on the same network, and copy, rename or
+delete files as if the S-4 were a network drive. No cable and no USB mass storage mode, and the S-4 app keeps running.
+It is off until you turn it on.
+
+### Controls
+
+| Control | Does | With MOD held |
+|---|---|---|
+| Select knob | Turn: move through the rows. Press: change the row | |
+| TRIANGLE | Up | Make up a new password |
+| SQUARE | Down | |
+| HEXAGON | Change (or edit the password) | |
+| CIRCLE | Exit | |
+
+The password is typed with the on-screen keyboard (see [Wireless Setup](#wireless-setup)) or a USB keyboard.
+
+### Features
+
+- **Sample Server:** shares the S-4's whole data partition, the same files USB mass storage shows (SAMPLES, PROJECTS
+  and the S-4's settings), as a network share called **S-4**. It stays on after a restart until you turn it off.
+- **Connecting:** the screen shows the address. On a Mac, the S-4 appears under **Network** in the Finder, or use
+  Go › Connect to Server with `smb://` and the address shown. On Windows, type `\\` and the address, then `\S-4`, in
+  File Explorer's address bar.
+- **Require a password** (off at first): with it off, anyone on the same network can open, change and delete the
+  files (sign in as guest if asked). Turn it on for shared or public networks; then sign in as user **s4** with the
+  password shown on the screen. The app makes up a password; you can change it.
+- **USB mass storage** still works: sharing pauses while the S-4 is a USB drive and resumes afterwards.
+- The S-4's data partition only takes plain (ASCII) file names, so files whose names have accents or other special
+  characters may not copy. The S-4 app may need to reopen a folder to see new samples.
+
+### Hotkey actions
+
+Start sharing · Stop sharing · Start or stop sharing · Show the address.
 
 ## Audio Routing
 
@@ -283,6 +324,8 @@ An update of the S-4's own system (S-4 OS) replaces the Launcher too; install it
   Look at `launcher-install.log` on the drive.
 - **The Launcher log** (Options › Log) records what the menu and the installer did. The S-4 has no clock battery, so
   times start at 1970 until it gets the time from a network.
+- **The S-4 doesn't show up on the network:** it must be on the same Wi-Fi as the computer (Wireless Setup), and
+  Sample Server must be on. Connect with the address shown on its screen if it isn't listed under Network.
 - **Bluetooth MIDI doesn't connect:** check that MIDI Routing shows Bluetooth **on** (a restart is needed after
   turning it on), switch Bluetooth MIDI on at your device, and try MOD + TRIANGLE (Reconnect).
 

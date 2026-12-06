@@ -4,12 +4,14 @@
 # In xHCI mode an external USB audio interface plugged into the S-4 is driven by the BCM2711's xHCI controller
 # (hardware isochronous scheduling, no clicks), but the S-4 can no longer be a USB device for a computer: no USB
 # mass storage, USB audio, MIDI or networking over that port. The firmware picks the controller at power-on, so a
-# change needs a restart. Mass storage still works: /usr/bin/msd is wrapped so that it restarts the S-4 in gadget
-# mode for one session, and the boot service switches back to xHCI after the drive is ejected.
+# change needs a restart. Mass storage still works: a Launcher msd hook restarts the S-4 in gadget mode for one
+# session, and the boot service switches back to xHCI after the drive is ejected.
 #
 #   usbmode.sh status         prints "configured=dwc2|xhci running=dwc2|xhci msd_pending=0|1 slot=/dev/mmcblk0pN"
 #   usbmode.sh set xhci|dwc2  edits config.txt on the booted boot slot (and installs/removes the msd wrapper)
-#   usbmode.sh msd-reboot     (msd wrapper) restart in gadget mode for one mass-storage session
+#   usbmode.sh msd-run        (launcher-msd, in place of the factory msd) in xHCI mode: restart in gadget mode for one
+#                             mass-storage session; in gadget mode: the factory msd
+#   usbmode.sh msd-sync       hook mass storage if the fix is on, else unhook (on install: moves older versions' wrapper)
 #   usbmode.sh boot           (boot service) run a pending mass-storage session, then switch back to xHCI
 #   usbmode.sh cards pin|unpin  keep USB audio interfaces on ALSA cards 4+ so they can't push the S-4's own cards
 #                             (serial MIDI 0, codec 1) around; applied now if the USB audio driver is idle, else at restart
@@ -65,22 +67,10 @@ set_config() {  # set_config xhci|dwc2 (boot slot must be mounted)
   say "config.txt on $(slot): USB port set to $1 (after a restart)"
 }
 
-wrap_msd() {
-  grep -q audio-routing "$MSD" 2>/dev/null && return 0
-  cp -p "$MSD" "$MSD.factory" || die "cannot back up $MSD"
-  cat >"$MSD.tmp" <<'EOF'
-#!/bin/sh
-# audio-routing: msd wrapper, installed while the USB port is in xHCI host mode. The original is /usr/bin/msd.factory.
-# In gadget mode (or if the Audio Routing app is gone) it runs the original; in xHCI mode it restarts the S-4 in
-# gadget mode for one mass-storage session.
-if [ -e /sys/class/udc/fe980000.usb ] || [ ! -f /opt/launcher/apps/audio-routing/usbmode.sh ]; then
-  exec /usr/bin/msd.factory "$@"
-fi
-exec sh /opt/launcher/apps/audio-routing/usbmode.sh msd-reboot
-EOF
-  chmod 755 "$MSD.tmp" && mv "$MSD.tmp" "$MSD" && say "installed the msd wrapper (original: $MSD.factory)"
-}
-
+# Mass storage in xHCI mode: the Launcher's msd hooks (launcher-msd) run "usbmode.sh msd-run" instead of the factory
+# msd, which restarts the S-4 in gadget mode for one session.
+LMSD=/opt/launcher/bin/launcher-msd
+wrap_msd() { "$LMSD" replace audio-routing "$(cd "$(dirname "$0")" && pwd)/usbmode.sh" || die "cannot hook mass storage"; }
 # A USB audio interface plugged in at power-on can enumerate before the S-4's own sound cards (always in xHCI mode)
 # and take ALSA card 0, pushing the codec from card 1 to card 2; S29jackd starts jackd on hw:1 and fails, and the S-4
 # app waits for JACK forever. Pinning keeps USB audio interfaces on cards 4 and up.
@@ -105,9 +95,12 @@ reload_usb_audio() {  # applies the module options now when no interface is in u
 }
 
 unwrap_msd() {
-  grep -q audio-routing "$MSD" 2>/dev/null || return 0
-  [ -f "$MSD.factory" ] || die "$MSD.factory missing; cannot restore $MSD"
-  mv "$MSD.factory" "$MSD" && say "restored the original $MSD"
+  "$LMSD" remove audio-routing
+  # Audio Routing 1.2.1 and older replaced /usr/bin/msd itself
+  if grep -q 'audio-routing: msd wrapper' "$MSD" 2>/dev/null && [ -f "$MSD.factory" ]; then
+    mv "$MSD.factory" "$MSD" && say "restored the original $MSD"
+  fi
+  return 0
 }
 
 case "$1" in
@@ -132,6 +125,15 @@ case "$1" in
         unpin_cards; echo "applied=$(reload_usb_audio)" ;;
       *) die "usage: usbmode.sh cards pin|unpin" ;;
     esac
+    ;;
+  msd-sync)
+    unwrap_msd
+    [ "$(mount_slot; configured; umount_slot)" = xhci ] && wrap_msd
+    ;;
+  msd-run)
+    shift
+    [ -e /sys/class/udc/fe980000.usb ] && exec /usr/bin/msd.factory "$@"
+    exec sh "$0" msd-reboot
     ;;
   msd-reboot)
     # shown by S4-splash, like the original msd's message

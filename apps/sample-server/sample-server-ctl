@@ -1,0 +1,144 @@
+#!/bin/sh
+# sample-server-ctl: shares the S-4's data partition (/data: SAMPLES, PROJECTS, settings) on the network over SMB,
+# with the kernel's SMB server (ksmbd) and its tools (ksmbd.tools, from Debian's ksmbd-tools). Also used by the
+# Sample Server screen, Hotkeys, the boot service and the Launcher's mass-storage hook.
+#   sample-server-ctl start | stop | toggle   share or stop sharing (remembered: sharing starts again at power-on)
+#   sample-server-ctl status                  show the address on screen
+#   sample-server-ctl password on | off       require the password, or let anyone on the network in (guest)
+#   sample-server-ctl password set PASS | new set it, or make up a new one
+#   sample-server-ctl running | address       exit status 0 while sharing | the S-4's network addresses
+#   sample-server-ctl msd-pre | msd-post      (launcher-msd) stop sharing before USB mass storage, resume after
+#   sample-server-ctl boot | halt             (boot service)
+APP=$(cd "$(dirname "$0")" && pwd)
+DATA=${APP_DATA:-/opt/launcher/data/sample-server}
+CONF=$DATA/server.conf
+RUN=/tmp/sample-server
+AVAHI=/etc/avahi/services/sample-server.service
+OV=/opt/launcher/bin/s4-overlay
+LOG=/opt/launcher/log/launcher.log
+SHARE=S-4
+USER_NAME=s4
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH
+export LD_LIBRARY_PATH="$APP/lib"
+say() { echo "$*"; echo "$(date '+%Y-%m-%d %H:%M:%S') sample-server: $*" >>"$LOG" 2>/dev/null; }
+toast() { [ -x "$OV" ] && ("$OV" toast "$1" -s 3 >/dev/null 2>&1 &); }
+get() { sed -n "s/^$1=//p" "$CONF" 2>/dev/null | tail -n 1; }
+set_() {  # set_ KEY VALUE in server.conf
+  mkdir -p "$DATA"; touch "$CONF"
+  { grep -v "^$1=" "$CONF"; echo "$1=$2"; } >"$CONF.tmp" && mv "$CONF.tmp" "$CONF" && sync
+}
+running() { pidof ksmbd.mountd >/dev/null 2>&1; }
+address() {  # IPv4 addresses, Wi-Fi first
+  for i in wlan0 eth0 usb0; do ip -4 -o addr show "$i" 2>/dev/null | awk '{ sub(/\/.*/, "", $4); print $4 }'; done
+}
+newpass() { tr -dc 'a-km-z2-9' </dev/urandom 2>/dev/null | head -c 8; }
+tool() {  # ksmbd.tools picks its function from the name it is called by
+  [ -e "$APP/ksmbd.$1" ] || ln -sf ksmbd.tools "$APP/ksmbd.$1"
+  shift_name=$1; shift; "$APP/ksmbd.$shift_name" "$@"
+}
+
+write_conf() {
+  mkdir -p "$RUN"
+  if [ "$(get password)" = on ]; then guest="guest ok = no
+	valid users = $USER_NAME"; map=never
+  else guest="guest ok = yes"; map="bad user"; fi
+  cat >"$RUN/ksmbd.conf" <<EOF
+[global]
+	netbios name = S-4
+	server string = Torso S-4
+	workgroup = WORKGROUP
+	map to guest = $map
+[$SHARE]
+	comment = S-4 samples and projects
+	path = /data
+	read only = no
+	$guest
+	force user = root
+	force group = root
+EOF
+  rm -f "$RUN/ksmbdpwd.db"; touch "$RUN/ksmbdpwd.db"
+  if [ "$(get password)" = on ]; then
+    tool adduser -a "$USER_NAME" -p "$(get pass)" -P "$RUN/ksmbdpwd.db" -C "$RUN/ksmbd.conf" >/dev/null 2>&1 ||
+      { say "could not set the password"; return 1; }
+  fi
+}
+avahi_on() {  # so Finder and file browsers list the S-4 under Network
+  [ -d /etc/avahi/services ] || return 0
+  cat >"$AVAHI" <<'EOF'
+<?xml version="1.0" standalone='no'?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<!-- Sample Server (Launcher app): the S-4's file share; removed when sharing stops -->
+<service-group>
+  <name>S-4</name>
+  <service><type>_smb._tcp</type><port>445</port></service>
+</service-group>
+EOF
+  chmod 644 "$AVAHI"  # avahi-daemon runs as its own user
+  avahi-daemon -r >/dev/null 2>&1
+}
+avahi_off() { [ -f "$AVAHI" ] && rm -f "$AVAHI" && avahi-daemon -r >/dev/null 2>&1; return 0; }
+
+start() {
+  running && return 0
+  [ -x "$APP/ksmbd.tools" ] || { say "ksmbd.tools missing"; return 1; }
+  mountpoint -q /data || { say "/data is not mounted (USB mass storage?)"; return 1; }
+  # ksmbd opens an IPv6 socket while holding the kernel's network lock; if that has to load the ipv6 module, the
+  # kernel deadlocks (Wi-Fi and all networking hang). At power-on nothing has loaded ipv6 yet, so load it first.
+  modprobe ipv6 2>/dev/null
+  modprobe ksmbd 2>/dev/null || { say "the kernel's SMB server (ksmbd) is not available"; return 1; }
+  write_conf || return 1
+  tool mountd -C "$RUN/ksmbd.conf" -P "$RUN/ksmbdpwd.db" >"$RUN/mountd.log" 2>&1
+  i=0; while ! running && [ $i -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+  running || { say "ksmbd.mountd did not start (see $RUN/mountd.log)"; return 1; }
+  avahi_on
+  # USB mass storage hands /data to a computer: stop sharing first (only hooked while sharing is on)
+  /opt/launcher/bin/launcher-msd add sample-server "$APP/sample-server-ctl" 2>/dev/null
+  say "sharing /data as \\\\$(address | head -n 1)\\$SHARE ($( [ "$(get password)" = on ] && echo "password" || echo "guest access"))"
+}
+stop_() {
+  avahi_off
+  running || { rmmod ksmbd 2>/dev/null; return 0; }
+  tool control -s >/dev/null 2>&1
+  i=0; while running && [ $i -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+  for p in $(pidof ksmbd.mountd); do kill -9 "$p" 2>/dev/null; done
+  rmmod ksmbd 2>/dev/null  # also closes anything still open on /data
+  say "stopped sharing"
+}
+# ksmbd takes its global settings (guest mapping) only at start, so a reload (ksmbd.control -r) isn't enough
+reload() { running && { stop_ >/dev/null; start >/dev/null; }; return 0; }
+where() {
+  a=$(address | head -n 1)
+  [ -n "$a" ] && echo "smb://$a/$SHARE" || echo "no network"
+}
+
+mkdir -p "$DATA"
+[ -n "$(get pass)" ] || set_ pass "$(newpass)"
+case "$1" in
+  start)
+    if start; then set_ enabled 1; toast "Sharing: $(where)"; else toast "Sample Server could not start"; exit 1; fi ;;
+  stop) stop_; set_ enabled 0; /opt/launcher/bin/launcher-msd remove sample-server 2>/dev/null; toast "Sample Server off" ;;
+  toggle) if running; then sh "$0" stop; else sh "$0" start; fi ;;
+  status) if running; then toast "Sharing: $(where)$( [ "$(get password)" = on ] && echo ", user $USER_NAME")"
+          else toast "Sample Server is off"; fi ;;
+  password)
+    case "$2" in
+      on) set_ password on; reload; toast "Sample Server: password on" ;;
+      off) set_ password off; reload; toast "Sample Server: guest access" ;;
+      set) [ ${#3} -ge 1 ] || exit 2; set_ pass "$3"; reload ;;
+      new) set_ pass "$(newpass)"; reload ;;
+      *) exit 2 ;;
+    esac ;;
+  running) running; exit $? ;;
+  address) address ;;
+  msd-pre) if running; then stop_; touch "$RUN.suspended"; fi ;;
+  msd-post) if [ -f "$RUN.suspended" ]; then rm -f "$RUN.suspended"; start; fi ;;
+  boot)  # in the background, once Wi-Fi (or Ethernet) has an address: never hold up the rest of power-on
+    rm -f "$RUN.suspended"
+    [ "$(get enabled)" = 1 ] || exit 0
+    (i=0; while [ -z "$(address)" ] && [ $i -lt 120 ]; do sleep 1; i=$((i + 1)); done
+     [ -n "$(address)" ] && start || say "no network at power-on: not sharing") </dev/null >/dev/null 2>&1 &
+    ;;
+  halt) stop_ ;;
+  *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
+exit 0

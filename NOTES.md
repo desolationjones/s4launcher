@@ -32,6 +32,8 @@ a new Launcher version (`VERSION`).
 Internals of the smaller apps:
 - **Wireless Setup** stores networks in `/persistent/wpa_supplicant.conf` (survives OS updates) through
   `apps/wifi-setup/wifi.sh` (`scan`, `saved`, `add SSID [hidden]` with the password in `$WIFI_PASS`, `forget`, `apply`, `status`).
+  The screen runs every `wifi.sh` call on a worker thread (one at a time) and shows a dialog CIRCLE cancels, so a stuck
+  `wpa_cli` can't freeze it (1.1.0); Sample Server's screen does the same with `sample-server-ctl`.
 - **Terminal** runs `/bin/sh -l` on a pty with a VT102 emulator (`apps/terminal/src/Vt.cpp`).
 - **Hotkeys** turns hotkeys inside the S-4 app on with `/opt/launcher/hook.enabled` (set on first install).
 
@@ -92,8 +94,8 @@ otherwise after a restart. The click fix needs it, so turning the fix on also tu
 **USB audio click fix** (`usbmode.sh`, after a community write-up of the dwc2 / xHCI problem): sets `otg_mode=1` in place of
 `dtoverlay=dwc2,dr_mode=otg` in `config.txt` on the booted boot slot (backup: `config.txt.audio-routing.bak`), so
 an external USB audio interface is driven by the xHCI controller. While on, the S-4 is no USB device for a computer.
-`/usr/bin/msd` is wrapped (original: `/usr/bin/msd.factory`), so choosing USB mass storage restarts the S-4 in gadget
-mode for one session; after eject the boot service switches back to xHCI and restarts. It also turns on *Keep S-4
+A mass-storage hook (`launcher-msd replace audio-routing usbmode.sh`, see *USB mass storage hooks*) makes choosing USB
+mass storage restart the S-4 in gadget mode for one session; after eject the boot service switches back to xHCI and restarts. It also turns on *Keep S-4
 sound cards first*. Removing the app undoes all of it.
 
 Tested: the `config.txt` edit round-trips byte for byte; switching on and off from the app and restarting from its
@@ -195,6 +197,53 @@ Limits: input only (the S-4's MIDI output doesn't go to BLE yet); one BLE device
 filtered (the hook could do it: it sees every read of the MIDI inputs). Works only when the Launcher starts the S-4
 app (it preloads the hook).
 
+## Sample Server
+
+The S-4 kernel has the in-kernel SMB server (`ksmbd.ko`, kernel 6.1), so the app ships only its user-space tools:
+`ksmbd.tools` from Debian trixie's `ksmbd-tools` 3.5.3 (one binary that acts as `ksmbd.mountd`, `ksmbd.adduser` and
+`ksmbd.control` depending on the name it is called by; `sample-server-ctl` makes the links), with GLib, PCRE2 and
+libatomic in `lib/` (the S-4 has libnl). `apps/sample-server/build.sh` copies them from the build image, with their
+license files in `licenses/` (ksmbd-tools is GPL-2.0, GLib LGPL-2.1+). About 2.6 MB in all.
+
+`sample-server-ctl start` loads `ksmbd`, writes `/tmp/sample-server/ksmbd.conf` from `data/sample-server/server.conf`
+(`enabled`, `password=on|off`, `pass`), creates the user `s4` in a fresh `ksmbdpwd.db` when a password is required,
+and starts `ksmbd.mountd`. The share `S-4` is `/data` (the FAT partition USB mass storage exports: `SAMPLES`,
+`PROJECTS`, `settings.json`) with `force user = root` (FAT has no owners). Guest access is `map to guest = bad user`
+plus `guest ok = yes`. It also publishes `_smb._tcp` through the S-4's Avahi (`/etc/avahi/services/sample-server.service`,
+mode 644 because avahi-daemon runs as its own user; removed when sharing stops), so the Finder lists it under Network.
+`stop` runs `ksmbd.control -s` and unloads the module. Password changes restart the server: ksmbd takes its global settings (the guest mapping) only at start, so `ksmbd.control -r` is not enough. Boot service:
+`S41sample-server` (after `S40network`), which starts sharing if `enabled=1`, in the background once Wi-Fi or Ethernet
+has an address (up to 2 minutes), so it never holds up power-on.
+
+**Load `ipv6` before `ksmbd`.** ksmbd's network-device notifier opens an IPv6 socket while holding the kernel's
+network locks; if that has to load the `ipv6` module, `inet6_init` waits on the same locks and the kernel deadlocks:
+Wi-Fi never connects and anything that touches the network (`ip addr`, `wpa_supplicant`, Wireless Setup's scan) hangs
+in D state. At power-on nothing has loaded `ipv6` yet (Avahi, `S50`, normally does), so Sample Server 1.0.0 hung every
+boot while sharing was on. `start` now runs `modprobe ipv6` first. The Sample Server screen runs its commands on a worker
+thread, so a stuck network shows "not responding" instead of freezing the screen.
+
+`/data` is mounted with `iocharset=ascii`, so names outside ASCII can't be stored. Measured over Wi-Fi from a Mac: about
+3.7 MB/s writing (the partition is mounted `sync,dirsync,flush`).
+
+## USB mass storage hooks
+
+The factory `/usr/bin/msd` (run when the user chooses USB mass storage) unmounts `/data` and exports the partition
+through the USB gadget. It doesn't check the result: if something holds a file open on `/data`, the unmount fails and
+the partition is exported while still mounted, which can corrupt it. A file server must let go first.
+
+`launcher-msd` (Launcher 1.4.0) lets apps hook in. `launcher-msd add NAME SCRIPT` runs `sh SCRIPT msd-pre` before and
+`sh SCRIPT msd-post` after mass storage; `launcher-msd replace NAME SCRIPT` runs `sh SCRIPT msd-run ARGS` instead of
+the factory script (one app at a time; Audio Routing in xHCI mode). Hooks are files in `/opt/launcher/msd.d/`. While
+any exist, `/usr/bin/msd` is a three-line wrapper calling `launcher-msd run`, and the factory script is
+`/usr/bin/msd.factory`; removing the last hook puts it back. If `/opt/launcher` is gone, the wrapper runs the factory
+script. Hook output goes to stderr, because msd's stdout is shown on the S-4's screen by `S4-splash`. Audio Routing
+1.2.1 and older replaced `/usr/bin/msd` themselves; 1.2.2 moves that onto a hook on install (`usbmode.sh msd-sync`),
+and `launcher-msd` keeps the factory copy those versions saved.
+
+Sample Server hooks in only while sharing is on (so a fresh install leaves `/usr/bin/msd` alone). Its `msd-pre` stops
+the server and unloads `ksmbd`, which closes every file it had open (tested with a Mac holding a file open: the module
+unloaded). `msd-post` starts it again.
+
 ## On the S-4
 
 | Path | |
@@ -203,6 +252,7 @@ app (it preloads the hook).
 | `/opt/launcher/bin/launcher` | The menu (C++, DRM display, SPI panel, I²C LEDs) |
 | `/opt/launcher/bin/launcher-pkg` | Package tool: `install PKG`, `remove ID [LIB...]`, `stop-current`, `list` |
 | `/opt/launcher/bin/launcher-ctl`, `s4-overlay` | App switching; toasts, prompts and button injection |
+| `/opt/launcher/bin/launcher-msd`, `/opt/launcher/msd.d/` | USB mass storage hooks; `/usr/bin/msd` is a wrapper (factory script: `/usr/bin/msd.factory`) only while an app has a hook |
 | `/opt/launcher/lib/libs4hook.so`, `/opt/launcher/hook.enabled` | The S-4 app hook, and the flag that makes the S-4 entry preload it |
 | `/opt/launcher/hooks/*.so` | More libraries the S-4 entry preloads into the S-4 app (from Launcher 1.3.0), put there by apps (MIDI Routing's `libs4midi.so`). Like `libs4hook.so`, they act only in the process named `S4` |
 | `/opt/launcher/apps/<id>/` | Installed apps and libraries |
@@ -291,6 +341,17 @@ restart prompt, and the OP-1 Field and USBStreamer through the managed bridge (c
 MIDI Routing (2026-12-05): installed from a real USB drive into Launcher 1.3.0; Bluetooth on through the app and its
 restart; the OP-1 Field's keyboard notes and sequencer clock played into the S-4 app as DIN MIDI. As USB MIDI it was
 checked only in the hook's log (messages delivered to the USB input), not by ear.
+
+Sample Server and Launcher 1.4.0 (2026-12-05): the installer upgrading 1.3.1 (Audio Routing 1.2.1 to 1.2.2, Sample
+Server installed, `/usr/bin/msd` left alone while sharing is off); sharing on and off from the control script (the
+msd wrapper added and removed with it); guest access, password access (guest refused) and writing from a Mac
+(`mount_smbfs`); the share listed by `dns-sd -B _smb._tcp`; `/usr/bin/msd` with no computer attached (hooks before
+and after the factory step, which exits at its USB check); `msd-pre` while a Mac held a file open (`ksmbd` unloaded);
+the screen and the password keyboard (screen grabs). 2026-12-06: files copied off the S-4 in Finder as guest; a
+restart with sharing on (after the `ipv6` fix: on Wi-Fi and sharing 23 s into boot, guest login from the Mac); Wireless
+Setup 1.1.0 with a scan made to take 30 s (stuck message after 10 s, CIRCLE cancels, CIRCLE exits) and a normal scan.
+Not tested yet: Windows Explorer, a real USB mass-storage session while sharing, and the click fix's mass storage
+through the new hook.
 
 Not yet tested: hotkeys and prompts with the physical buttons, the app scan from a real USB drive, holding CIRCLE at power-on, joining a new
 network from Wireless Setup, a real USB keyboard, the mass-storage round trip in xHCI mode, and switching the OP-1's

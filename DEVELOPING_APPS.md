@@ -168,6 +168,8 @@ makes the S-4 worse for someone who doesn't use a feature.
 - **Inside the S-4 app** (libraries in `/opt/launcher/hooks/`): act only in the process named `S4`, never hold a lock
   across a call that can block, and keep the S-4 app working if your code finds something unexpected. See
   [docs/app-format.md](docs/app-format.md).
+- **Files on `/data`** (samples, projects): an app that keeps them open must hook USB mass storage with
+  `launcher-msd`, so it closes them before the S-4 hands the partition to a computer (see docs/app-format.md).
 - **Services:** `init.d/S##name` with `start-stop-daemon` and a pid file in `/var/run/`; a status file in
   `/tmp/<app>.status` (key=value) for the screen app; a log in `/tmp/<app>.log`; SIGHUP reloads settings.
 - **Settings** live in `$APP_DATA` as small key=value files, written atomically (write a `.tmp`, rename, `sync`).

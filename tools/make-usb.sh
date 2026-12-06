@@ -15,7 +15,7 @@ VER=$(cat "$L/VERSION")
 rm -rf "$OUT"
 mkdir -p "$OUT/launcher/bin" "$OUT/launcher/lib" "$OUT/apps"
 cp "$L/scripts/s4diagnostics" "$OUT/"
-cp "$B/launcher" "$B/s4-overlay" "$L/scripts/launcher-pkg" "$L/scripts/launcher-ctl" "$OUT/launcher/bin/"
+cp "$B/launcher" "$B/s4-overlay" "$L/scripts/launcher-pkg" "$L/scripts/launcher-ctl" "$L/scripts/launcher-msd" "$OUT/launcher/bin/"
 cp "$B/libs4hook.so" "$OUT/launcher/lib/"
 cp "$L/scripts/install.sh" "$L/scripts/S30s4" "$L/scripts/S30s4.stock" "$L/scripts/uninstall.sh" "$L/VERSION" "$OUT/launcher/"
 # Every app in apps/ is bundled, except those listed here (only after agreeing to keep one out of the bundle).

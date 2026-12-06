@@ -6,9 +6,12 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
+#include <mutex>
 #include <sstream>
 #include <thread>
 
@@ -65,12 +68,17 @@ struct Net {
     bool secure = true, saved = false;
 };
 
+struct ScanResult {
+    std::string scan, saved, status;
+};
+ScanResult doScan() { return {wifi("scan"), wifi("saved"), wifi("status")}; }  // worker thread
+
 class WifiApp {
 public:
     int run();
 
 private:
-    enum class View { List, Text, Connecting, Message };
+    enum class View { List, Text, Busy, Connecting, Message };
     enum class Entry { Password, HiddenSsid, HiddenPassword };
     Screen scr_;
     View view_ = View::List;
@@ -86,6 +94,24 @@ private:
     std::vector<std::string> msgBody_;
     uint32_t msgColor_ = kFg;
     bool dirty_ = true, quit_ = false;
+
+    // Every wifi.sh call runs on a worker thread (one at a time): if wpa_supplicant or the kernel's network side is
+    // stuck, the screen still draws and CIRCLE cancels the wait. A job's work returns what to do with its result,
+    // which poll() runs on the UI thread unless the wait was cancelled.
+    using Apply = std::function<void()>;
+    std::mutex m_;
+    Apply apply_;
+    uint64_t gen_ = 0, applyGen_ = 0;
+    std::atomic<bool> ready_{false};
+    bool busy_ = false, pendingScan_ = false;
+    int64_t busySince_ = 0;
+    std::string busyMsg_;
+    bool stuck() const { return busy_ && nowMs() - busySince_ > 10000; }
+    bool job(const std::string& msg, std::function<Apply()> work, bool quiet = false);
+    void poll();
+    void cancel();
+    void applyScan(const ScanResult& r);
+    void applyStatus(const std::string& st);
 
     void refreshStatus();
     void scan();
@@ -105,30 +131,95 @@ private:
     void textDone(bool ok);
     Labels labels() const;
     void draw();
-    void showBusy(const std::string& msg);
 };
 
-void WifiApp::refreshStatus() {
-    const auto f = split(wifi("status"), '\t');
+bool WifiApp::job(const std::string& msg, std::function<Apply()> work, bool quiet) {
+    if (busy_) {  // the previous command hasn't come back (cancelled, or a quiet status check)
+        if (!quiet)
+            message("Wi-Fi is not responding", {"The last Wi-Fi command hasn't finished yet.",
+                                                "Try again in a moment; restart the S-4 if this stays."}, kAmber);
+        return false;
+    }
+    busy_ = true;
+    busySince_ = nowMs();
+    const uint64_t g = ++gen_;
+    if (!msg.empty()) {
+        busyMsg_ = msg;
+        view_ = View::Busy;
+    }
+    std::thread([this, g, work] {
+        Apply a = work();
+        std::lock_guard<std::mutex> l(m_);
+        apply_ = std::move(a);
+        applyGen_ = g;
+        ready_ = true;
+    }).detach();
+    dirty_ = true;
+    return true;
+}
+
+void WifiApp::poll() {
+    if (!ready_.exchange(false)) return;
+    Apply a;
+    uint64_t g;
+    {
+        std::lock_guard<std::mutex> l(m_);
+        a = std::move(apply_);
+        g = applyGen_;
+    }
+    busy_ = false;
+    if (g == gen_ && a) a();  // a cancelled job's result is dropped
+    dirty_ = true;
+}
+
+void WifiApp::cancel() {
+    ++gen_;
+    pendingScan_ = false;
+    connectDeadline_ = 0;
+    view_ = View::List;
+    dirty_ = true;
+}
+
+void WifiApp::applyStatus(const std::string& st) {
+    const auto f = split(st, '\t');
     status_ = f.size() > 0 ? f[0] : "";
     statusSsid_ = f.size() > 1 ? f[1] : "";
     statusIp_ = f.size() > 2 ? f[2] : "";
     dirty_ = true;
 }
 
-void WifiApp::showBusy(const std::string& msg) {
-    scr_.canvas.clear(kBg);
-    drawHeader(scr_.canvas, scr_.font, "Wireless Setup");
-    scr_.canvas.text(scr_.font, 16, 200, msg, kItemPx, kFg);
-    drawFooter(scr_.canvas, scr_.font, {"", "", "", ""});
-    scr_.present();
+void WifiApp::refreshStatus() {  // while connecting: quietly, once a second
+    job("", [this] {
+        const std::string st = wifi("status");
+        return Apply([this, st] {
+            applyStatus(st);
+            if (view_ == View::Connecting && status_ == "COMPLETED" && statusSsid_ == pendingSsid_ && !statusIp_.empty())
+                message("Connected", {pendingSsid_, "IP address " + statusIp_, "ssh root@" + statusIp_}, kGreen);
+        });
+    }, true);
 }
 
 void WifiApp::scan() {
-    showBusy("Scanning for networks ...");
+    if (busy_ && !stuck()) {  // a status check is still running: scan right after it
+        pendingScan_ = true;
+        busyMsg_ = "Scanning for networks ...";
+        view_ = View::Busy;
+        dirty_ = true;
+        return;
+    }
+    job("Scanning for networks ...", [this] {
+        const ScanResult r = doScan();
+        return Apply([this, r] {
+            view_ = View::List;
+            applyScan(r);
+        });
+    });
+}
+
+void WifiApp::applyScan(const ScanResult& r) {
     const std::string keep = sel_ < int(nets_.size()) ? nets_[size_t(sel_)].ssid : "";
     nets_.clear();
-    for (const auto& line : split(wifi("scan"), '\n')) {
+    for (const auto& line : split(r.scan, '\n')) {
         const auto f = split(line, '\t');
         if (f.size() < 3 || f[2].empty() || f[2].find("\\x00") != std::string::npos) continue;
         Net n;
@@ -137,7 +228,7 @@ void WifiApp::scan() {
         n.ssid = f[2];
         nets_.push_back(n);
     }
-    for (const auto& s : split(wifi("saved"), '\n')) {
+    for (const auto& s : split(r.saved, '\n')) {
         if (s.empty()) continue;
         auto it = std::find_if(nets_.begin(), nets_.end(), [&](const Net& n) { return n.ssid == s; });
         if (it != nets_.end()) it->saved = true;
@@ -146,24 +237,22 @@ void WifiApp::scan() {
     sel_ = 0;
     for (size_t i = 0; i < nets_.size(); ++i)
         if (nets_[i].ssid == keep) sel_ = int(i);
-    refreshStatus();
-    InputEvent e;
-    while (scr_.panel.poll(e)) {}
+    applyStatus(r.status);
 }
 
 void WifiApp::connect(const std::string& ssid, const std::string& pass, bool hidden) {
-    bool ok = false;
-    const std::string r = wifi("add " + quote(ssid) + (hidden ? " hidden" : ""), &ok, pass);
-    if (!ok) {
-        message("Could not save " + ssid, {r}, kRed);
-        return;
-    }
-    wifi("apply");
-    pendingSsid_ = ssid;
-    connectDeadline_ = nowMs() + 30000;
-    nextPoll_ = nowMs() + 1500;
-    view_ = View::Connecting;
-    dirty_ = true;
+    job("Saving " + ssid + " ...", [this, ssid, pass, hidden] {
+        bool ok = false;
+        const std::string r = wifi("add " + quote(ssid) + (hidden ? " hidden" : ""), &ok, pass);
+        if (ok) wifi("apply");
+        return Apply([this, ssid, ok, r] {
+            if (!ok) return message("Could not save " + ssid, {r}, kRed);
+            pendingSsid_ = ssid;
+            connectDeadline_ = nowMs() + 30000;
+            nextPoll_ = nowMs() + 1500;
+            view_ = View::Connecting;
+        });
+    });
 }
 
 void WifiApp::activate() {
@@ -175,11 +264,16 @@ void WifiApp::activate() {
     }
     const Net& n = nets_[size_t(sel_)];
     if (n.saved) {  // already saved: just (re)connect
-        wifi("apply");
-        pendingSsid_ = n.ssid;
-        connectDeadline_ = nowMs() + 30000;
-        nextPoll_ = nowMs() + 1500;
-        view_ = View::Connecting;
+        const std::string ssid = n.ssid;
+        job("Connecting to " + ssid + " ...", [this, ssid] {
+            wifi("apply");
+            return Apply([this, ssid] {
+                pendingSsid_ = ssid;
+                connectDeadline_ = nowMs() + 30000;
+                nextPoll_ = nowMs() + 1500;
+                view_ = View::Connecting;
+            });
+        });
     } else if (!n.secure) {
         connect(n.ssid, "", false);
     } else {
@@ -194,10 +288,15 @@ void WifiApp::activate() {
 void WifiApp::forget() {
     if (sel_ >= int(nets_.size()) || !nets_[size_t(sel_)].saved) return;
     const std::string s = nets_[size_t(sel_)].ssid;
-    wifi("forget " + quote(s));
-    wifi("apply");
-    scan();
-    message("Forgot " + s, {"The network was removed from the saved networks."});
+    job("Forgetting " + s + " ...", [this, s] {
+        wifi("forget " + quote(s));
+        wifi("apply");
+        const ScanResult r = doScan();
+        return Apply([this, s, r] {
+            applyScan(r);
+            message("Forgot " + s, {"The network was removed from the saved networks."});
+        });
+    });
 }
 
 void WifiApp::textDone(bool ok) {
@@ -243,6 +342,7 @@ Labels WifiApp::labels() const {
         return {"Up", "Down", "Connect", "Exit"};
     }
     case View::Text: return text_.labels(mod);
+    case View::Busy: return {"", "", "", "Cancel"};
     case View::Connecting: return {"", "", "", "Back"};
     case View::Message: return {"", "", "", "OK"};
     }
@@ -272,6 +372,9 @@ void WifiApp::onInput(const InputEvent& e) {
         if (r != TextEntry::None) textDone(r == TextEntry::Done);
         break;
     }
+    case View::Busy:
+        if (e.is(InputEvent::ButtonDown, Button::Circle)) cancel();
+        break;
     case View::Connecting:
     case View::Message:
         if (e.is(InputEvent::ButtonDown, Button::Circle) || e.is(InputEvent::KnobDown, Knob::Select) ||
@@ -308,10 +411,11 @@ void WifiApp::draw() {
     const bool connected = status_ == "COMPLETED" && !statusIp_.empty();
     const std::string st = connected ? statusSsid_ + "  " + statusIp_ : status_ == "COMPLETED" ? statusSsid_ + "  (no IP yet)"
                                                                                                : "not connected";
+    const std::string hdr = status_.empty() && busy_ ? "checking..." : st;
     if (view_ == View::Text) {
         text_.draw(c, f, scr_.panel.held(Button::Mod));
     } else {
-        drawHeader(c, f, "Wireless Setup", st, connected ? kGreen : kDim);
+        drawHeader(c, f, "Wireless Setup", hdr, connected ? kGreen : kDim);
         constexpr int rowH = 50, y0 = kHeaderH, descY = kFooterY - 16;
         const int visible = (descY - 34 - y0) / rowH;
         if (sel_ < top_) top_ = sel_;
@@ -335,12 +439,17 @@ void WifiApp::draw() {
             c.text(f, Canvas::kW - 16 - tw, y + 34, tag, kSmallPx, dim);
             c.text(f, 16, y + 36, f.fit(n.ssid, kItemPx, Canvas::kW - 60 - tw), kItemPx, fg);
         }
-        if (nets_.empty()) c.text(f, 16, y0 + visible * rowH - 10, "No networks found. Hold MOD + TRIANGLE to rescan.", kSmallPx, kDim);
+        if (nets_.empty() && view_ != View::Busy) c.text(f, 16, y0 + visible * rowH - 10, "No networks found. Hold MOD + TRIANGLE to rescan.", kSmallPx, kDim);
         c.text(f, 8, descY, "Saved networks go to /persistent/wpa_supplicant.conf", kSmallPx, kDim);
         if (view_ == View::Connecting) {
             const int left = int((connectDeadline_ - nowMs() + 999) / 1000);
             drawDialog(c, f, "Connecting to " + pendingSsid_ + " ...",
                        {"Status: " + (status_.empty() ? std::string("waiting") : status_), "Giving up in " + std::to_string(left) + " s"});
+        } else if (view_ == View::Busy) {
+            std::vector<std::string> body;
+            if (stuck()) body = {"No answer from Wi-Fi yet.", "CIRCLE cancels; restart the S-4 if this keeps happening."};
+            else body = {"CIRCLE cancels."};
+            drawDialog(c, f, busyMsg_, body, stuck() ? kAmber : kFg);
         } else if (view_ == View::Message) {
             drawDialog(c, f, msgTitle_, msgBody_, msgColor_);
         }
@@ -359,23 +468,28 @@ int WifiApp::run() {
     scan();
     std::vector<KeyEvent> keys;
     int lastSec = -1;
+    bool wasStuck = false;
     while (!quit_ && !gTerm) {
         InputEvent e;
         while (scr_.panel.poll(e)) onInput(e);
         keys.clear();
         scr_.keyboard.poll(keys);
         for (auto& k : keys) onKey(k);
+        poll();
+        if (pendingScan_ && !busy_) {
+            pendingScan_ = false;
+            scan();
+        }
+        if (view_ == View::Busy && stuck() != wasStuck) wasStuck = !wasStuck, dirty_ = true;
         if (view_ == View::Connecting) {
             const int64_t t = nowMs();
             if (t >= nextPoll_) {
                 nextPoll_ = t + 1000;
                 refreshStatus();
-                if (status_ == "COMPLETED" && statusSsid_ == pendingSsid_ && !statusIp_.empty()) {
-                    message("Connected", {pendingSsid_, "IP address " + statusIp_, "ssh root@" + statusIp_}, kGreen);
-                } else if (t >= connectDeadline_) {
-                    message("Could not connect", {"State: " + status_, "Check the password (forget the network and add it again)."}, kRed);
-                }
             }
+            if (t >= connectDeadline_)
+                message("Could not connect", {"State: " + (status_.empty() ? std::string("no answer") : status_),
+                                              "Check the password (forget the network and add it again)."}, kRed);
             const int sec = int((connectDeadline_ - t) / 1000);
             if (sec != lastSec) {
                 lastSec = sec;

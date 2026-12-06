@@ -15,11 +15,12 @@ After installing, the S-4 shows the Launcher at power-on and loads the default a
 after 5 seconds. Hold CTRL at power-on to start nothing (as before). To undo: Launcher > Options
 (CIRCLE) > Restore factory boot.
 
-Bundled apps: Wireless Setup, Terminal (needs a USB keyboard), Audio Routing (USB channel order, better
-sound with USB audio interfaces plugged into the S-4, three saved setups, optional USB audio click fix) and
-Hotkeys (button chords that switch apps or run actions, also inside the S-4 app; for example hold
-PROJECT + CONFIG + PERFORM for a task switcher over whatever is running) and MIDI Routing (Bluetooth MIDI
-devices such as the OP-1 Field played into the S-4; Bluetooth stays off until you turn it on there).
+Bundled apps: Wireless Setup, Sample Server (open the S-4's samples and projects from a computer over
+Wi-Fi), Terminal (needs a USB keyboard), Audio Routing (USB channel order, better sound with USB audio
+interfaces plugged into the S-4, three saved setups, optional USB audio click fix), Hotkeys (button
+chords that switch apps or run actions, also inside the S-4 app; for example hold PROJECT + CONFIG +
+PERFORM for a task switcher over whatever is running) and MIDI Routing (Bluetooth MIDI devices such as
+the OP-1 Field played into the S-4; Bluetooth stays off until you turn it on there).
 
 Extra apps: put app packages in the apps/ folder of any USB drive; they appear under
 "Install from USB" in the Launcher.

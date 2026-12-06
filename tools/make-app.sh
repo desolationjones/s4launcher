@@ -25,6 +25,9 @@ case "$ID" in
   hotkeys) cp "$B/hotkeys" "$B/hotkeysd" "$OUT/" ;;
   wifi-setup) cp "$B/wifi-setup" "$OUT/" ;;
   terminal) cp "$B/terminal" "$OUT/" ;;
-  *) [ -x "$A/build.sh" ] && sh "$A/build.sh" "$OUT" ;;  # apps with their own build
+  sample-server) cp "$B/sample-server" "$OUT/" ;;
+  *) ;;
 esac
+# an app's own build step (programs not built by CMake: SonoBus, the SMB tools)
+if [ -x "$A/build.sh" ]; then sh "$A/build.sh" "$OUT"; fi
 echo "$ID $(sed -n 's/^# version: //p' "$OUT/app.sh"): $OUT"

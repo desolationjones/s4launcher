@@ -1,0 +1,25 @@
+#!/bin/sh
+#
+# Sample Server (Launcher app): file sharing, started at power-on if it was on (after S40network).
+#
+
+APP=/opt/launcher/apps/sample-server
+
+case "$1" in
+start)
+  [ -f "$APP/sample-server-ctl" ] || exit 0
+  APP_DATA=/opt/launcher/data/sample-server sh "$APP/sample-server-ctl" boot >/dev/null 2>&1
+  ;;
+stop)
+  [ -f "$APP/sample-server-ctl" ] && APP_DATA=/opt/launcher/data/sample-server sh "$APP/sample-server-ctl" halt >/dev/null 2>&1
+  ;;
+restart | reload)
+  "$0" stop
+  "$0" start
+  ;;
+*)
+  echo "usage: $0 start|stop|restart"
+  exit 1
+  ;;
+esac
+exit 0

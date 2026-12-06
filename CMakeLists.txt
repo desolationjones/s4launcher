@@ -67,3 +67,7 @@ target_link_libraries(s4midi PRIVATE dl pthread)
 set_target_properties(s4midi PROPERTIES PREFIX "lib" OUTPUT_NAME "s4midi")
 add_executable(midi-routing apps/midi-routing/src/main.cpp)
 target_link_libraries(midi-routing PRIVATE s4ui)
+
+# Sample Server: settings screen (the SMB tools come from apps/sample-server/build.sh)
+add_executable(sample-server apps/sample-server/src/main.cpp)
+target_link_libraries(sample-server PRIVATE s4ui)

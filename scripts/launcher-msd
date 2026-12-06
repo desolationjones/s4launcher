@@ -1,0 +1,77 @@
+#!/bin/sh
+# launcher-msd: lets apps act around the S-4's USB mass storage mode. The factory /usr/bin/msd unmounts /data and
+# hands the partition to a computer; an app that keeps files on /data open (a file server) must let go first, and an
+# app may need to replace the whole step (Audio Routing restarts the S-4 when its USB port is in host mode).
+#
+#   launcher-msd add NAME SCRIPT       run "sh SCRIPT msd-pre" before and "sh SCRIPT msd-post" after mass storage
+#   launcher-msd replace NAME SCRIPT   run "sh SCRIPT msd-run ARGS..." instead of the factory msd (one app at a time)
+#   launcher-msd remove NAME           drop NAME's hooks
+#   launcher-msd list
+#   launcher-msd run ARGS...           (used by the wrapper) the hooks around the factory msd
+#
+# NAME is the app's id. While any app has a hook, /usr/bin/msd is a short wrapper that calls "launcher-msd run"; the
+# factory script is kept as /usr/bin/msd.factory and put back when the last hook is removed. If the Launcher is gone,
+# the wrapper runs the factory script.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH
+D=/opt/launcher/msd.d
+MSD=/usr/bin/msd
+LOG=/opt/launcher/log/launcher.log
+say() { echo "$*" >&2; echo "$(date '+%Y-%m-%d %H:%M:%S') launcher-msd: $*" >>"$LOG" 2>/dev/null; }
+
+ours() { grep -q 'launcher-msd' "$MSD" 2>/dev/null; }
+wrap() {
+  ours && return 0
+  # an older Audio Routing wrapper already moved the factory script to msd.factory: keep that copy
+  if ! grep -q 'audio-routing: msd wrapper' "$MSD" 2>/dev/null; then
+    cp -p "$MSD" "$MSD.factory" || { say "cannot back up $MSD"; return 1; }
+  fi
+  [ -f "$MSD.factory" ] || { say "$MSD.factory missing"; return 1; }
+  cat >"$MSD.tmp" <<'EOF'
+#!/bin/sh
+# Launcher: runs the apps' mass-storage hooks (launcher-msd) around the factory script, /usr/bin/msd.factory.
+[ -x /opt/launcher/bin/launcher-msd ] || exec /usr/bin/msd.factory "$@"
+exec /opt/launcher/bin/launcher-msd run "$@"
+EOF
+  chmod 755 "$MSD.tmp" && mv "$MSD.tmp" "$MSD" && sync && say "installed the msd wrapper (factory script: $MSD.factory)"
+}
+unwrap() {
+  ours || return 0
+  [ -f "$MSD.factory" ] || { say "$MSD.factory missing; cannot restore $MSD"; return 1; }
+  mv "$MSD.factory" "$MSD" && sync && say "restored the factory $MSD"
+}
+hooks() { ls "$D"/*."$1" 2>/dev/null; }
+
+case "$1" in
+  add | replace)
+    [ -n "$2" ] && [ -f "$3" ] || { say "usage: launcher-msd $1 NAME SCRIPT"; exit 2; }
+    ext=hook; [ "$1" = replace ] && ext=replace
+    if [ "$1" = replace ] && hooks replace | grep -qv "/$2.replace$"; then
+      say "another app already replaces mass storage: $(hooks replace)"; exit 1
+    fi
+    mkdir -p "$D" && echo "$3" >"$D/$2.$ext" && wrap && say "$2: $1 hook $3"
+    ;;
+  remove)
+    [ -n "$2" ] || exit 2
+    rm -f "$D/$2.hook" "$D/$2.replace"
+    [ -z "$(hooks hook)$(hooks replace)" ] && unwrap
+    exit 0
+    ;;
+  list)
+    for f in $(hooks hook) $(hooks replace); do echo "$(basename "$f"): $(cat "$f")"; done
+    ;;
+  run)
+    shift
+    for f in $(hooks hook); do s=$(cat "$f"); [ -f "$s" ] && sh "$s" msd-pre >&2; done
+    r=$(hooks replace | head -n 1)
+    if [ -n "$r" ] && [ -f "$(cat "$r")" ]; then
+      sh "$(cat "$r")" msd-run "$@"
+    else
+      /usr/bin/msd.factory "$@"
+    fi
+    rc=$?
+    for f in $(hooks hook); do s=$(cat "$f"); [ -f "$s" ] && sh "$s" msd-post >&2; done
+    exit $rc
+    ;;
+  *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
+exit 0
