@@ -359,6 +359,7 @@ channel mode while it is connected.
 
 ## Work in progress (`wip/*` branches)
 
-Unreleased work lives on `wip/*` branches and stays out of `main`'s builds until it is ready:
+Unreleased work lives on `wip/*` branches and stays out of `main`'s builds until it is ready. Ideas not started yet
+are in [ROADMAP.md](ROADMAP.md).
 - `wip/sonobus`: SonoBus 1.7.2 (wireless audio) running on the S-4 with its own window on the screen, through a
   bundled virtual X server. It works, but setting up a connection with the panel is too awkward for now.

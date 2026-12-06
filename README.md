@@ -337,6 +337,7 @@ An update of the S-4's own system (S-4 OS) replaces the Launcher too; install it
   tested.
 - [docs/app-format.md](docs/app-format.md): the package format reference.
 - [docs/platform-notes.md](docs/platform-notes.md): findings about the S-4's own system.
+- [ROADMAP.md](ROADMAP.md): ideas and planned work that aren't built yet.
 
 ## License
 
