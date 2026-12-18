@@ -107,6 +107,17 @@ The library is loaded into `S4-service` (python) and everything it starts, so it
 named `S4` (check `/proc/self/comm`), must not block or hold locks across the app's own calls, and takes effect the
 next time the S-4 app starts. MIDI Routing's `libs4midi.so` is an example.
 
+### Shared MIDI provider
+
+If the Factory app declares the comment `# midi-provider: hooks/midi-provider`, an app can register a replacement for
+the stock MIDI splice by creating that symlink to its own compatible library. The provider is selected in place of
+`hooks/libs4midi.so` at the next S-4 app start. Other hooks still load. Leave MIDI Routing's own symlink in place.
+Removing the provider symlink, or a missing provider target, restores the normal MIDI Routing hook on the next start.
+
+Register only while the app needs the hook and remove your own registration when disabling or uninstalling it.
+Preserve an existing provider owned by another app. A provider should preserve the stock splice's BLE MIDI behaviour
+so MIDI Routing can keep operating while the provider is active.
+
 ## USB mass storage
 
 When the user chooses USB mass storage, the S-4 unmounts `/data` and hands the partition to a computer. An app that
