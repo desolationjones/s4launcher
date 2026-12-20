@@ -44,8 +44,9 @@ key press doesn't have. Hold keys map naturally, but MIDI notes may need a "hold
 
 **Status:** evaluated 2026-12-06, looks feasible. On `wip/midi-hub` as the Link Clock app 0.1.0 (2026-12-20):
 `link-clock` drove the S-4 app's clock from a Link peer on a Mac (24 PPQN at 100 and 140 BPM, start on the bar, stop,
-nothing lost), through the MIDI hub's clock-owner interface, and starts again by itself after a reboot. Not yet
-checked by ear. The interface below was the plan; Link Clock is its own app instead of part of MIDI Routing, because
+nothing lost), through the MIDI hub's clock-owner interface, and starts again by itself after a reboot. Checked by
+ear: the S-4 follows LinkHut's tempo and tempo changes, starts on the bar and stops. After a router restart, Link
+found its peer again with the S-4 on 2.4 GHz and the Mac on 5 GHz. The interface below was the plan; Link Clock is its own app instead of part of MIDI Routing, because
 it is GPL (it links Link).
 
 Join a Link session over Wi-Fi and turn its tempo, beat and start/stop into MIDI clock for the S-4 app. Live isn't
@@ -77,11 +78,10 @@ To solve:
   add the output latency to the host time before asking Link for the beat.
 - **Two clocks:** the Link clock is mixed into the DIN or USB input. If a real clock arrives there too, the S-4 gets
   both. Warn about it, or let the hook drop the real clock while Link is on (see filtering below).
-- **Unknown:** how smoothly the S-4 app follows tempo changes and Start from MIDI clock. Test by ear against a Link
-  metronome.
+- **Answered:** the S-4 app follows tempo changes and Start from MIDI clock by ear against LinkHut.
 - **Network:** discovery uses UDP multicast (224.76.78.75:20808), and that is the weak point. On the test network it
   worked once, then after a power-down the S-4 and the Mac got none of each other's multicast (0 of 100 packets
-  either way, on 2.4 GHz and on the same 5 GHz radio), while unicast worked. The screen must say when no peers are
+  either way, on 2.4 GHz and on the same 5 GHz radio), while unicast worked, until the router was restarted. The screen must say when no peers are
   found that the router may be filtering multicast (IGMP snooping), and the S-4 being on 2.4 GHz while everything
   else is on 5 GHz makes it worse on some routers (see Wi-Fi region under System).
 

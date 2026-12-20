@@ -425,8 +425,8 @@ are in [ROADMAP.md](ROADMAP.md).
 - `wip/midi-hub`: `libs4midi.so` as a MIDI hub for any app (output tap, clock owner, `hub-users`; MIDI Routing
   1.1.0), instead of apps preloading their own MIDI library (s4launcher PR #2); Link Clock 0.1.0, which follows an
   Ableton Link session with the S-4 app's clock; Wireless Setup 1.2.0 (5 GHz via the Wi-Fi region, names with
-  non-ASCII characters). Survives a reboot on the test S-4; Link Clock not yet checked by ear, and the output tap is
-  untested (the S-4 app sent no MIDI out). Before a release: decide whether a GPL binary (Link Clock) goes in the
+  non-ASCII characters). Survives a reboot on the test S-4; Link Clock checked by ear (2026-12-20: the S-4 follows LinkHut's
+  tempo, starts on the bar and stops); the output tap is untested (the S-4 app sent no MIDI out). Before a release: decide whether a GPL binary (Link Clock) goes in the
   default bundle.
 - `wip/sonobus`: SonoBus 1.7.2 (wireless audio) running on the S-4 with its own window on the screen, through a
   bundled virtual X server. It works, but setting up a connection with the panel is too awkward for now.
