@@ -1,0 +1,87 @@
+#!/bin/sh
+# link-clock-ctl: the Link Clock service (also used by the screen, Hotkeys and the boot service).
+#   link-clock-ctl on | off | toggle   turn Link Clock on or off (remembered across restarts)
+#   link-clock-ctl follow on|off       also start/stop the Link session from the S-4's own Start/Stop
+#   link-clock-ctl status              one line: on/off, peers, tempo, playing
+#   link-clock-ctl running             exit 0 if the service runs
+#   link-clock-ctl hub                 exit 0 if the MIDI hub is loaded in the S-4 app
+#   link-clock-ctl boot | halt         start if turned on / stop (the boot service)
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH
+APP=$(cd "$(dirname "$0")" && pwd)
+ROOT=${LAUNCHER_ROOT:-/opt/launcher}
+DATA=${APP_DATA:-$ROOT/data/link-clock}
+CONF=$DATA/link.conf
+PIDFILE=/var/run/link-clock.pid
+STATUS=/tmp/link-clock.status
+LOG=/tmp/link-clock.log
+MIDI_CTL=$ROOT/apps/midi-routing/midi-routing-ctl
+hub_user() { [ -f "$MIDI_CTL" ] && sh "$MIDI_CTL" hub-user "$1" link-clock >/dev/null 2>&1; }
+
+get() { sed -n "s/^$1=//p" "$CONF" 2>/dev/null | tail -n 1; }
+put() {  # KEY VALUE
+  mkdir -p "$DATA"
+  { grep -v "^$1=" "$CONF" 2>/dev/null; echo "$1=$2"; } >"$CONF.tmp" && mv "$CONF.tmp" "$CONF"
+}
+running() { [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; }
+hub() { grep -q '@s4-midi-inject' /proc/net/unix 2>/dev/null; }
+
+start() {
+  running && return 0
+  # the hub (libs4midi.so) must be preloaded into the S-4 app: register so MIDI Routing links it
+  hub_user add
+  # Wi-Fi power saving delays and drops the multicast packets Link uses to find peers
+  iwconfig wlan0 power off 2>/dev/null
+  args="--status $STATUS"
+  [ "$(get follow)" = 1 ] && args="$args --follow"
+  start-stop-daemon -b -S -m -p "$PIDFILE" -x /bin/sh -- -c "exec '$APP/link-clock' $args >>'$LOG' 2>&1"
+  sleep 1
+  running
+}
+stop() {
+  [ -f "$PIDFILE" ] && start-stop-daemon -K -q --retry TERM/2/KILL/1 -p "$PIDFILE" 2>/dev/null
+  rm -f "$PIDFILE" "$STATUS"
+  iwconfig wlan0 power on 2>/dev/null
+  return 0
+}
+hint() { hub || echo "Restart the S-4 app (open it from the Launcher) so it can take Link's clock."; }
+
+case "$1" in
+  on)
+    put enabled 1
+    start || { echo "Link Clock did not start: see $LOG" >&2; exit 1; }
+    hint
+    ;;
+  off)
+    put enabled 0
+    stop
+    hub_user remove
+    ;;
+  toggle)
+    if running; then "$0" off; else "$0" on; fi
+    ;;
+  follow)
+    case "$2" in on) put follow 1 ;; off) put follow 0 ;; *) echo "usage: link-clock-ctl follow on|off" >&2; exit 2 ;; esac
+    running && { stop; start; }
+    ;;
+  status)
+    if running; then
+      p=$(sed -n 's/^peers=//p' "$STATUS" 2>/dev/null); t=$(sed -n 's/^tempo=//p' "$STATUS" 2>/dev/null)
+      pl=$(sed -n 's/^playing=//p' "$STATUS" 2>/dev/null)
+      echo "Link Clock on: ${p:-0} peer(s), ${t:-?} BPM, $([ "$pl" = 1 ] && echo playing || echo stopped)"
+      hint
+    else
+      echo "Link Clock off"
+    fi
+    ;;
+  running) running ;;
+  hub) hub ;;
+  boot)
+    [ "$(get enabled)" = 1 ] || exit 0
+    start
+    ;;
+  halt) stop ;;
+  *)
+    sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+    exit 2
+    ;;
+esac

@@ -33,7 +33,27 @@ Internals of the smaller apps:
 - **Wireless Setup** stores networks in `/persistent/wpa_supplicant.conf` (survives OS updates) through
   `apps/wifi-setup/wifi.sh` (`scan`, `saved`, `add SSID [hidden]` with the password in `$WIFI_PASS`, `forget`, `apply`, `status`).
   The screen runs every `wifi.sh` call on a worker thread (one at a time) and shows a dialog CIRCLE cancels, so a stuck
-  `wpa_cli` can't freeze it (1.1.0); Sample Server's screen does the same with `sample-server-ctl`.
+  `wpa_cli` can't freeze it (1.1.0); Sample Server's screen does the same with `sample-server-ctl`. `wpa_cli` prints
+  SSIDs escaped (`\xNN` for every byte outside printable ASCII); `wifi.sh` decodes them in `scan` and `status`, or
+  names like an iPhone's "Name’s iPhone" were saved as the escaped text (and their key derived from it) (1.2.0).
+  Wi-Fi region (1.2.0): the S-4 has no `regulatory.db`, so the kernel ignored the config's `country=` and used world
+  rules (`00`, no 5 GHz on most channels). The package carries the signed wireless-regdb file (`regdb/`, ISC; the
+  kernel trusts its `wens` key and checks the signature), and `S20wifi-region` (before `S21init` starts
+  `wpa_supplicant`) runs `region.sh apply`: it points `/sys/module/firmware_class/parameters/path` at `regdb/` for the
+  moment of nl80211 `RELOAD_REGDB`, puts the path back, then `REQ_SET_REG` with the config's country, through
+  `s4-regdom` (`src/s4-regdom.c`; the S-4 has no `iw`). `wifi.sh apply` runs it too. Changing access point while
+  connected once left `brcmfmac` refusing scans ("Connecting: status (7)") until `wpa_cli disconnect` + `reconnect`,
+  which is why the region is applied before the first connection.
+- **Link Clock** (`apps/link-clock`, 0.1.0, `wip/midi-hub`): `link-clock` joins an Ableton Link session and drives the
+  S-4 app's clock through the MIDI hub (`S4MidiClient.h`): it owns the clock, sends 24 PPQN `F8` on Link's timeline
+  (also while stopped, so the tempo shows), Start on a bar line of the session and Stop from Link's start/stop sync;
+  with "follow" the S-4's own Start/Stop (from the output tap) starts/stops the session. It links Link (GPL-2.0+, so
+  `link-clock` is GPL; the rest stays MIT), so `build.sh` fetches Link 4.1.1 and builds it outside CMake and the
+  package carries `licenses/`. `link-clock-ctl on` registers `link-clock` as a hub user, turns Wi-Fi power saving off
+  (it drops the multicast Link discovers peers with), and starts the service; `S42link-clock` starts it at boot if it
+  was left on (`data/link-clock/link.conf`). Status: `/tmp/link-clock.status` (peers, tempo, playing, `hub=0` when
+  the S-4 app doesn't have the hub yet), log `/tmp/link-clock.log`. Link discovery is UDP multicast (224.76.78.75):
+  routers that filter it leave Link with no peers; the screen says so.
 - **Terminal** runs `/bin/sh -l` on a pty with a VT102 emulator (`apps/terminal/src/Vt.cpp`).
 - **Hotkeys** turns hotkeys inside the S-4 app on with `/opt/launcher/hook.enabled` (set on first install).
 
@@ -190,9 +210,25 @@ framed mode (32-byte frames with a timestamp, see `docs/platform-notes.md`), wit
 frames, inserts messages only between the real stream's messages, repairs running status, and wakes a blocked read
 when a BLE message arrives. It never holds its lock across a blocking call. Diagnostics: `/tmp/s4midi.log`.
 
+The hook is also a MIDI hub for other apps (protocol: `docs/app-format.md`, "MIDI in and out of the S-4 app";
+client: `src/S4MidiClient.h`):
+- Output tap: the S-4 app opens its MIDI devices for writing too (`midiC0D0` DIN); `write()` on those fds is
+  passed through, then copied (non-blocking `sendto`) to subscribers of `@s4-midi-out`, which renew every ≤2 s and
+  expire after 5 s. The subscriber list is serviced at most every 200 ms on the write path; nothing blocks.
+- Clock owner: `/tmp/s4midi-clock-owner` (a pid), re-read every 250 ms and ignored once the process is gone
+  (`kill(pid, 0)`). While set, `F8 FA FB FC` are removed from real reads (whole frames left empty are dropped; a
+  read that would return only clock reads again, or returns `EAGAIN` when non-blocking) and from datagrams whose
+  sender (`SO_PASSCRED`) isn't the owner.
+- Loading: `btmode.sh hook` links the hook while Bluetooth is set on or `data/midi-routing/hub-users` lists an
+  installed app (`midi-routing-ctl hub-user add|remove ID`).
+
+Tested on the S-4 (`wip/midi-hub`): an Ableton Link peer on a Mac drove the S-4 app's clock through `link-clock`
+(24 PPQN at 100 and 140 BPM, start on the bar, stop; no clock lost); a second sender's clock was dropped while its
+notes passed; a killed owner's stale lease was ignored; the hub-user registry linked and unlinked the hook.
+
 Actions (Hotkeys, task switcher): BLE MIDI on / off, reconnect, show status, into the S-4 as DIN / as USB.
 
-Limits: input only (the S-4's MIDI output doesn't go to BLE yet); one BLE device at a time; incoming MIDI isn't
+Limits: the S-4's MIDI output doesn't go to BLE yet (the tap makes it possible); one BLE device at a time; incoming MIDI isn't
 filtered (the hook could do it: it sees every read of the MIDI inputs). Works only when the Launcher starts the S-4
 app (it preloads the hook).
 
@@ -386,5 +422,11 @@ channel mode while it is connected.
 
 Unreleased work lives on `wip/*` branches and stays out of `main`'s builds until it is ready. Ideas not started yet
 are in [ROADMAP.md](ROADMAP.md).
+- `wip/midi-hub`: `libs4midi.so` as a MIDI hub for any app (output tap, clock owner, `hub-users`; MIDI Routing
+  1.1.0), instead of apps preloading their own MIDI library (s4launcher PR #2); Link Clock 0.1.0, which follows an
+  Ableton Link session with the S-4 app's clock; Wireless Setup 1.2.0 (5 GHz via the Wi-Fi region, names with
+  non-ASCII characters). Survives a reboot on the test S-4; Link Clock not yet checked by ear, and the output tap is
+  untested (the S-4 app sent no MIDI out). Before a release: decide whether a GPL binary (Link Clock) goes in the
+  default bundle.
 - `wip/sonobus`: SonoBus 1.7.2 (wireless audio) running on the S-4 with its own window on the screen, through a
   bundled virtual X server. It works, but setting up a connection with the panel is too awkward for now.

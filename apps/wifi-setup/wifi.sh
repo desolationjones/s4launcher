@@ -9,6 +9,7 @@
 #   wifi.sh apply               makes wpa_supplicant re-read the config
 #   wifi.sh scan                "signal<TAB>flags<TAB>ssid" per visible network, strongest first
 #   wifi.sh status              "state ssid ip" of wlan0
+#   wifi.sh conf                the config file's path
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH
 IFACE=${WIFI_IFACE:-wlan0}
 
@@ -21,6 +22,26 @@ conf_path() {
 CONF=$(conf_path)
 
 hex() { printf '%s' "$1" | od -An -tx1 | tr -d ' \n'; }
+
+# wpa_cli prints SSIDs escaped (\\, \", \xNN for any byte outside printable ASCII, so an iPhone's
+# "Name’s iPhone" arrives as Name\xe2\x80\x99s iPhone). This awk function gives back the real bytes;
+# control characters stay escaped so they can't break the tab-separated output.
+UNESC='function unesc(s,   o, i, c, n, v) {
+  o = ""
+  for (i = 1; i <= length(s); i++) {
+    c = substr(s, i, 1)
+    if (c != "\\" || i == length(s)) { o = o c; continue }
+    n = substr(s, i + 1, 1)
+    if (n == "x" && substr(s, i + 2, 2) ~ /^[0-9a-fA-F][0-9a-fA-F]$/) {
+      v = ("0x" substr(s, i + 2, 2)) + 0
+      if (v >= 32 && v != 127) { o = o sprintf("%c", v); i += 3; continue }
+      o = o substr(s, i, 4); i += 3; continue
+    }
+    if (n == "\\" || n == "\"") { o = o n; i++; continue }
+    o = o c
+  }
+  return o
+}'
 
 # ssid line as written in the config: quoted when plain, hex otherwise
 ssid_line() {
@@ -102,25 +123,30 @@ case "$1" in
       if (s ~ /^".*"$/) print substr(s, 2, length(s) - 2)
       else { o = ""; for (i = 1; i < length(s); i += 2) o = o sprintf("%c", ("0x" substr(s, i, 2)) + 0); print o } }' "$CONF" | sort -u
     ;;
+  conf)
+    echo "$CONF"
+    ;;
   apply)
     rfkill unblock wifi 2>/dev/null
+    [ -x "$(dirname "$0")/s4-regdom" ] && sh "$(dirname "$0")/region.sh" apply >/dev/null 2>&1
     if wpa_cli -i "$IFACE" reconfigure >/dev/null 2>&1; then echo "reconfigured"
     else (ifdown "$IFACE"; ifup "$IFACE") >/dev/null 2>&1 && echo "restarted $IFACE"; fi
     ;;
   scan)
     wpa_cli -i "$IFACE" scan >/dev/null 2>&1
     sleep "${WIFI_SCAN_WAIT:-3}"
-    wpa_cli -i "$IFACE" scan_results 2>/dev/null | awk -F'\t' 'NR > 1 && $5 != "" { print $3 "\t" $4 "\t" $5 }' |
+    wpa_cli -i "$IFACE" scan_results 2>/dev/null | awk -F'\t' "$UNESC"'
+      NR > 1 && $5 != "" { print $3 "\t" $4 "\t" unesc($5) }' |
       sort -t "$(printf '\t')" -k1,1nr | awk -F'\t' '!seen[$3]++'
     ;;
   status)
     st=$(wpa_cli -i "$IFACE" status 2>/dev/null)
-    state=$(echo "$st" | sed -n 's/^wpa_state=//p'); ssid=$(echo "$st" | sed -n 's/^ssid=//p')
+    state=$(echo "$st" | sed -n 's/^wpa_state=//p'); ssid=$(echo "$st" | awk "$UNESC"' sub(/^ssid=/, "") { print unesc($0) }')
     ip=$(ip -4 addr show "$IFACE" 2>/dev/null | awk '/inet /{ sub(/\/.*/, "", $2); print $2; exit }')
     printf '%s\t%s\t%s\n' "${state:-DOWN}" "$ssid" "$ip"
     ;;
   *)
-    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

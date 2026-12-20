@@ -1,0 +1,23 @@
+#!/bin/sh
+#
+# Wireless Setup (Launcher app): applies the Wi-Fi country before wpa_supplicant starts (S21init), so 5 GHz networks
+# work. See region.sh.
+#
+
+APP=/opt/launcher/apps/wifi-setup
+
+case "$1" in
+start | restart | reload)
+  [ -x "$APP/s4-regdom" ] || exit 0
+  /opt/launcher/bin/launcher-safemode 2>/dev/null && { echo "wifi-region: CTRL held at power-on, not started"; exit 0; }
+  printf "Wi-Fi region: "
+  sh "$APP/region.sh" apply 2>&1 | tail -n 1
+  ;;
+stop)
+  ;;
+*)
+  echo "usage: $0 start|stop|restart"
+  exit 1
+  ;;
+esac
+exit 0

@@ -9,7 +9,7 @@ into the S-4, and run actions with button chords, even while the S-4 app is play
 
 **Contents:** [Installing](#installing) · [The Launcher menu](#the-launcher-menu) · [Wireless Setup](#wireless-setup) ·
 [Sample Server](#sample-server) · [Audio Routing](#audio-routing) · [MIDI Routing](#midi-routing) ·
-[Hotkeys](#hotkeys) · [Terminal](#terminal) ·
+[Link Clock](#link-clock) · [Hotkeys](#hotkeys) · [Terminal](#terminal) ·
 [Messages, prompts and the task switcher](#messages-prompts-and-the-task-switcher) ·
 [Installing more apps](#installing-more-apps) · [What the Launcher changes](#what-the-launcher-changes-on-the-s-4) ·
 [Removing the Launcher](#removing-the-launcher) · [Troubleshooting](#troubleshooting) ·
@@ -106,6 +106,9 @@ types directly.
 - Joins open and password-protected networks, and hidden networks (choose **Hidden network ...** at the end of the
   list).
 - Saved networks are kept when the S-4's system is updated.
+- 5 GHz networks: the S-4 now uses the country in its Wi-Fi settings (a factory S-4 ignores it and stays on 2.4 GHz
+  for most networks).
+- Network names with special characters, such as the apostrophe in an iPhone's "Name’s iPhone" hotspot, work.
 - Scanning, saving and connecting never lock up the screen: CIRCLE cancels the wait. If Wi-Fi doesn't answer for 10
   seconds, a message says so; restart the S-4 if it keeps happening.
 
@@ -237,6 +240,34 @@ Limits for now: Bluetooth MIDI goes into the S-4, not out of it; one device at a
 
 BLE MIDI on · BLE MIDI off · Reconnect BLE MIDI · Show BLE MIDI status · BLE MIDI into the S-4 as DIN · BLE MIDI into
 the S-4 as USB.
+
+## Link Clock
+
+### Overview
+
+Syncs the S-4 with Ableton Link: Live, and the many apps and devices that join a Link session on the same Wi-Fi
+network. The S-4 follows the session's tempo, starts on its next bar and stops with it. Off until you turn it on;
+then it stays on after a restart until you turn it off. Needs MIDI Routing (installed with it).
+
+### Controls
+
+The knob or TRIANGLE / SQUARE choose a setting, the knob press or HEXAGON changes it, CIRCLE exits.
+
+### Features
+
+- **Link Clock:** on or off. The screen shows the session's tempo and how many Link apps are in it.
+- **S-4 Start/Stop starts Link:** when the S-4 sends Start/Stop (its MIDI clock output on), the Link session starts
+  and stops with it.
+- On the S-4, set the clock source to the MIDI input MIDI Routing uses (DIN by default). While Link Clock is on, a
+  clock arriving on the physical MIDI inputs is ignored.
+- The first time it is turned on, open the S-4 app from the Launcher again so it can take the clock.
+- If no Link apps are found although both are on the same network, the router may be blocking the multicast Link
+  uses to find other apps; a phone hotspot usually works.
+- Link Clock includes Ableton Link and is licensed GPL-2.0-or-later (the rest of the Launcher is MIT).
+
+### Hotkey actions
+
+Link Clock on · Link Clock off · Link Clock on or off · Show Link Clock status.
 
 ## Hotkeys
 

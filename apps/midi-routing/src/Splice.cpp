@@ -1,18 +1,27 @@
-// libs4midi.so: merges BLE MIDI (from ble-midid) into the S-4 app's own MIDI input.
+// libs4midi.so: the MIDI hub inside the S-4 app. Merges MIDI from other programs (ble-midid, or any app) into the
+// S-4 app's own MIDI input, lets programs listen to what the S-4 app sends out, and lets one program own the clock.
+// The protocol for other apps is in S4MidiClient.h and docs/app-format.md.
 //
 // The S-4 app reads its MIDI devices (DIN = SerialMIDI, USB = the f_midi gadget) as raw device files and ignores
 // other ports, so this library, preloaded into the app, adds messages to one of those streams:
-//  - open()/openat(): notes which file descriptors are raw MIDI devices opened for reading;
-//  - a unix datagram socket "@s4-midi-inject" receives complete MIDI messages from ble-midid;
+//  - open()/openat(): notes which file descriptors are raw MIDI devices opened for reading (and for writing);
+//  - a unix datagram socket "@s4-midi-inject" receives complete MIDI messages from ble-midid and other programs;
 //  - read() on the chosen device returns queued messages, but only at message boundaries of the real stream
 //    (real-time bytes go anywhere); afterwards the real running status is restored before running-status data;
 //  - poll()/ppoll() also wake up for the socket, so injected messages don't wait for real input.
 // Which device carries the messages: /opt/launcher/data/midi-routing/s4-input ("usb", "din" or "off"; default usb),
-// checked every 2 s. Active only in the process named S4. Log: /tmp/s4midi.log.
+// checked every 2 s.
+// Output tap: write() on a raw MIDI device is copied (after the real write, never blocking) to every program that
+// subscribed on "@s4-midi-out" in the last 5 s.
+// Clock owner: while the process named in /tmp/s4midi-clock-owner is alive, MIDI clock, start, continue and stop
+// (F8 FA FB FC) are dropped from the S-4's physical MIDI inputs and from every other injector (the sender is known
+// from SO_PASSCRED), so the app follows one clock only.
+// Active only in the process named S4. Log: /tmp/s4midi.log.
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <time.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -39,6 +48,7 @@ using CloseFn = int (*)(int);
 using ReadFn = ssize_t (*)(int, void*, size_t);
 using PollFn = int (*)(pollfd*, nfds_t, int);
 using PpollFn = int (*)(pollfd*, nfds_t, const timespec*, const sigset_t*);
+using WriteFn = ssize_t (*)(int, const void*, size_t);
 
 template <class T> T real(const char* name) { return reinterpret_cast<T>(dlsym(RTLD_NEXT, name)); }
 
@@ -102,6 +112,7 @@ int lastFd = -1;
 uint64_t injectedNonRt = 0;
 // diagnostics, logged every 3 s while something changes
 std::atomic<uint64_t> cPollTarget{0}, cReadTarget{0}, cReadReal{0}, cReceived{0};
+extern std::atomic<uint64_t> cClockDropped, cTapped;
 uint64_t lastDiag = 0, lastDiagSum = 0;
 void diag() {  // caller holds m
     const uint64_t t = nowMs();
@@ -110,9 +121,10 @@ void diag() {  // caller holds m
     const uint64_t sum = cPollTarget + cReadTarget + cReceived + injected;
     if (sum == lastDiagSum) return;
     lastDiagSum = sum;
-    logf("s4midi: target polls %llu, target reads %llu (real data %llu), received %llu, given to the app %llu (%llu not clock), queued %zu",
+    logf("s4midi: target polls %llu, target reads %llu (real data %llu), received %llu, given to the app %llu (%llu not clock), queued %zu, clock bytes dropped %llu, tapped writes %llu",
          (unsigned long long)cPollTarget, (unsigned long long)cReadTarget, (unsigned long long)cReadReal,
-         (unsigned long long)cReceived, (unsigned long long)injected, (unsigned long long)injectedNonRt, queue.size());
+         (unsigned long long)cReceived, (unsigned long long)injected, (unsigned long long)injectedNonRt, queue.size(),
+         (unsigned long long)cClockDropped, (unsigned long long)cTapped);
 }
 
 int dataLen(uint8_t s) {
@@ -178,9 +190,168 @@ void refreshTarget() {  // which card carries the messages (usb: f_midi gadget, 
     targetCard = found;
 }
 
+// ---- clock owner ------------------------------------------------------------------------------------------
+std::atomic<int> clockOwner{0};  // pid, 0 = nobody
+std::atomic<uint64_t> ownerChecked{0};
+int currentOwner() {  // re-read at most every 250 ms; cheap enough for the read path
+    const uint64_t t = nowMs();
+    if (t - ownerChecked.load(std::memory_order_relaxed) < 250) return clockOwner.load(std::memory_order_relaxed);
+    ownerChecked = t;
+    int pid = 0;
+    if (FILE* f = std::fopen("/tmp/s4midi-clock-owner", "r")) {
+        if (std::fscanf(f, "%d", &pid) != 1) pid = 0;
+        std::fclose(f);
+    }
+    if (pid > 0 && kill(pid, 0) != 0 && errno == ESRCH) pid = 0;  // a stale lease
+    const int was = clockOwner.exchange(pid);
+    if (was != pid) logf("s4midi: clock owner %d (was %d)", pid, was);
+    return pid;
+}
+uint64_t s4midi_now_ns() {
+    timespec t{};
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return uint64_t(t.tv_sec) * 1000000000ull + uint64_t(t.tv_nsec);
+}
+inline bool isClockByte(uint8_t c) { return c == 0xF8 || c == 0xFA || c == 0xFB || c == 0xFC; }
+size_t stripClock(uint8_t* b, size_t n) {  // plain bytes, in place
+    size_t k = 0;
+    for (size_t i = 0; i < n; ++i)
+        if (!isClockByte(b[i])) b[k++] = b[i];
+    return k;
+}
+constexpr size_t kFrame = 32, kFrameData = 16;
+size_t stripClockFramed(uint8_t* b, size_t n) {  // whole frames, in place; frames left empty are dropped
+    size_t out = 0;
+    for (size_t off = 0; off + kFrame <= n; off += kFrame) {
+        uint8_t* f = b + off;
+        const size_t len = std::min<size_t>(f[1], kFrameData);
+        size_t k = 0;
+        for (size_t i = 0; i < len; ++i)
+            if (!isClockByte(f[16 + i])) f[16 + k++] = f[16 + i];
+        if (len > 0 && k == 0) continue;
+        f[1] = uint8_t(k);
+        if (out != off) std::memmove(b + out, f, kFrame);
+        out += kFrame;
+    }
+    return out;
+}
+std::atomic<uint64_t> cClockDropped{0};  // declared above diag()
+
+// ---- output tap -------------------------------------------------------------------------------------------
+std::atomic<int> outFds[kMaxFds] = {-1, -1, -1, -1, -1, -1, -1, -1};
+inline bool maybeOut(int fd) {
+    for (const auto& f : outFds)
+        if (f.load(std::memory_order_relaxed) == fd) return true;
+    return false;
+}
+std::mutex tapM;  // never held across anything but non-blocking calls
+std::map<int, char> outSource;  // fd -> 'd' DIN, 'u' USB, '?'
+struct Subscriber {
+    sockaddr_un addr;
+    socklen_t len;
+    uint64_t seen;
+};
+std::vector<Subscriber> subscribers;
+int tapSock = -1;
+uint64_t tapServiced = 0;
+std::atomic<uint64_t> cTapped{0};  // declared above diag()
+char sourceOfCard(int card) {
+    char p[64], id[32] = {0};
+    std::snprintf(p, sizeof p, "/proc/asound/card%d/id", card);
+    char r = '?';
+    if (FILE* f = std::fopen(p, "r")) {
+        if (std::fgets(id, sizeof id, f)) r = std::strncmp(id, "S4MIDI", 6) == 0 ? 'u' : std::strncmp(id, "SerialMIDI", 10) == 0 ? 'd' : '?';
+        std::fclose(f);
+    }
+    return r;
+}
+void openTap() {  // caller holds tapM
+    if (tapSock >= 0) return;
+    tapSock = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    sockaddr_un a{};
+    a.sun_family = AF_UNIX;
+    static const char name[] = "\0s4-midi-out";
+    std::memcpy(a.sun_path, name, sizeof name - 1);
+    if (bind(tapSock, reinterpret_cast<sockaddr*>(&a), socklen_t(offsetof(sockaddr_un, sun_path) + sizeof name - 1)) != 0) {
+        logf("s4midi: cannot bind @s4-midi-out: %s", std::strerror(errno));
+        ::close(tapSock);
+        tapSock = -1;
+        return;
+    }
+    logf("s4midi: output tap on @s4-midi-out");
+}
+void serviceTap(uint64_t t) {  // new and renewed subscriptions; caller holds tapM
+    if (tapSock < 0) return;
+    for (;;) {
+        char buf[64];
+        Subscriber s{};
+        s.len = sizeof s.addr;
+        const ssize_t n = recvfrom(tapSock, buf, sizeof buf, MSG_DONTWAIT, reinterpret_cast<sockaddr*>(&s.addr), &s.len);
+        if (n < 0) break;
+        if (s.len <= sizeof(sa_family_t)) continue;  // an unbound sender can't be answered
+        s.seen = t;
+        bool known = false;
+        for (auto& o : subscribers)
+            if (o.len == s.len && std::memcmp(&o.addr, &s.addr, s.len) == 0) o.seen = t, known = true;
+        if (!known && subscribers.size() < 8) {
+            subscribers.push_back(s);
+            logf("s4midi: tap subscriber added (%zu)", subscribers.size());
+        }
+    }
+    for (size_t i = 0; i < subscribers.size();)
+        if (t - subscribers[i].seen > 5000) subscribers.erase(subscribers.begin() + long(i)), logf("s4midi: tap subscriber expired");
+        else ++i;
+}
+void tap(int fd, const void* data, size_t n, uint64_t ns) {
+    std::lock_guard<std::mutex> lk(tapM);
+    const uint64_t t = nowMs();
+    if (t - tapServiced >= 200 || subscribers.empty()) {
+        tapServiced = t;
+        serviceTap(t);
+    }
+    if (subscribers.empty()) return;
+    uint8_t pkt[10 + 1024];
+    pkt[0] = 1;
+    auto it = outSource.find(fd);
+    pkt[1] = uint8_t(it == outSource.end() ? '?' : it->second);
+    for (int i = 0; i < 8; ++i) pkt[2 + i] = uint8_t(ns >> (8 * i));
+    const size_t k = std::min<size_t>(n, 1024);
+    std::memcpy(pkt + 10, data, k);
+    for (size_t i = 0; i < subscribers.size();) {
+        const auto& s = subscribers[i];
+        if (sendto(tapSock, pkt, 10 + k, MSG_DONTWAIT, reinterpret_cast<const sockaddr*>(&s.addr), s.len) < 0 &&
+            (errno == ECONNREFUSED || errno == ENOENT)) {
+            subscribers.erase(subscribers.begin() + long(i));  // gone
+            continue;
+        }
+        ++i;
+    }
+    ++cTapped;
+}
+void trackOut(int fd, const char* path) {
+    std::lock_guard<std::mutex> lk(tapM);
+    outSource[fd] = sourceOfCard(cardOfPath(path));
+    for (auto& f : outFds) {
+        int empty = -1;
+        if (f.compare_exchange_strong(empty, fd)) break;
+    }
+    openTap();
+    logf("s4midi: %s opened for writing (fd %d)", path, fd);
+}
+void forgetOut(int fd) {
+    std::lock_guard<std::mutex> lk(tapM);
+    outSource.erase(fd);
+    for (auto& f : outFds) {
+        int want = fd;
+        f.compare_exchange_strong(want, -1);
+    }
+}
+
 void openSocket() {
     if (sock >= 0) return;
     sock = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    const int on = 1;
+    setsockopt(sock, SOL_SOCKET, SO_PASSCRED, &on, sizeof on);  // to know which program sent a message
     sockaddr_un a{};
     a.sun_family = AF_UNIX;
     static const char name[] = "\0s4-midi-inject";
@@ -198,16 +369,35 @@ void drain() {  // socket -> queue (caller holds m)
     if (sock < 0) return;
     uint8_t buf[1024];
     for (;;) {
-        const ssize_t n = recv(sock, buf, sizeof buf, MSG_DONTWAIT);
+        iovec io{buf, sizeof buf};
+        alignas(cmsghdr) char ctl[CMSG_SPACE(sizeof(ucred))];
+        msghdr mh{};
+        mh.msg_iov = &io;
+        mh.msg_iovlen = 1;
+        mh.msg_control = ctl;
+        mh.msg_controllen = sizeof ctl;
+        const ssize_t n = recvmsg(sock, &mh, MSG_DONTWAIT);
         if (n <= 0) break;
-        if (queue.size() < 512) queue.emplace_back(buf, buf + n);
         ++cReceived;
+        int sender = 0;
+        for (cmsghdr* c = CMSG_FIRSTHDR(&mh); c; c = CMSG_NXTHDR(&mh, c))
+            if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_CREDENTIALS) {
+                ucred cr{};
+                std::memcpy(&cr, CMSG_DATA(c), sizeof cr);
+                sender = cr.pid;
+            }
+        size_t k = size_t(n);
+        const int owner = currentOwner();
+        if (owner && sender != owner) {
+            k = stripClock(buf, k);
+            cClockDropped += size_t(n) - k;
+        }
+        if (k && queue.size() < 512) queue.emplace_back(buf, buf + k);
     }
 }
 
 // The S-4 app reads its MIDI inputs in "framed" mode (struct snd_rawmidi_framing_tstamp: 32-byte frames with a
 // type, a length, a timestamp and up to 16 data bytes). The mode is shown in /proc/asound/cardN/midi0.
-constexpr size_t kFrame = 32, kFrameData = 16;
 std::map<int, int> framingByCard;  // card -> 1 framed, 0 plain (cached once known)
 bool framed(int fd) {  // caller holds m
     auto it = midiReadFds.find(fd);
@@ -317,6 +507,7 @@ size_t takeInjected(uint8_t* buf, size_t count) {
 
 void trackOpen(int fd, const char* path, int flags) {
     if (fd < 0 || !path || std::strncmp(path, "/dev/snd/midiC", 14) != 0) return;
+    if ((flags & O_ACCMODE) != O_RDONLY) trackOut(fd, path);
     if ((flags & O_ACCMODE) == O_WRONLY) return;
     std::lock_guard<std::mutex> lk(m);
     midiReadFds[fd] = cardOfPath(path);
@@ -394,6 +585,7 @@ ssize_t __read_chk(int fd, void* buf, size_t count, size_t) { return read(fd, bu
 
 int close(int fd) {
     static auto r = real<CloseFn>("close");
+    if (isS4() && maybeOut(fd)) forgetOut(fd);
     if (isS4() && maybeMidi(fd)) {
         std::lock_guard<std::mutex> lk(m);
         midiReadFds.erase(fd);
@@ -402,9 +594,24 @@ int close(int fd) {
     return r(fd);
 }
 
+constexpr ssize_t kOnlyClock = -2;  // readInner(): everything real was clock, dropped for the clock owner
+ssize_t readInner(int fd, void* buf, size_t count);
+
 ssize_t read(int fd, void* buf, size_t count) {
     static auto r = real<ReadFn>("read");
     if (count == 0 || !maybeMidi(fd) || !isS4()) return r(fd, buf, count);
+    for (;;) {
+        const ssize_t n = readInner(fd, buf, count);
+        if (n != kOnlyClock) return n;
+        if (fcntl(fd, F_GETFL) & O_NONBLOCK) {
+            errno = EAGAIN;
+            return -1;
+        }
+    }
+}
+
+ssize_t readInner(int fd, void* buf, size_t count) {
+    static auto r = real<ReadFn>("read");
     {
         std::unique_lock<std::mutex> lk(m);  // never held across a real (blocking) call
         if (!isTarget(fd)) {
@@ -449,9 +656,15 @@ ssize_t read(int fd, void* buf, size_t count) {
     }
     auto* b = static_cast<uint8_t*>(buf);
     if (isFramed) {  // real frames; keep one frame free in case the running status needs a frame of its own
-        const ssize_t n = r(fd, b, count >= 2 * kFrame ? count - kFrame : count);
+        ssize_t n = r(fd, b, count >= 2 * kFrame ? count - kFrame : count);
         if (n <= 0) return n;
         ++cReadReal;
+        if (currentOwner()) {  // physical clock is ignored while a program owns the clock
+            const ssize_t k = ssize_t(stripClockFramed(b, size_t(n)));
+            if (k != n) cClockDropped += size_t(n - k) / kFrame;
+            if (k == 0) return kOnlyClock;
+            n = k;
+        }
         std::lock_guard<std::mutex> lk(m);
         ssize_t total = n;
         for (size_t off = 0; off + kFrame <= size_t(total); off += kFrame) {
@@ -485,9 +698,15 @@ ssize_t read(int fd, void* buf, size_t count) {
         return total;
     }
     // real data (plain bytes); keep one byte free in case the running status must be put back in front
-    const ssize_t n = r(fd, b, count > 1 ? count - 1 : count);
+    ssize_t n = r(fd, b, count > 1 ? count - 1 : count);
     if (n <= 0) return n;
     ++cReadReal;
+    if (currentOwner()) {
+        const ssize_t k = ssize_t(stripClock(b, size_t(n)));
+        cClockDropped += size_t(n - k);
+        if (k == 0) return kOnlyClock;
+        n = k;
+    }
     std::lock_guard<std::mutex> lk(m);
     ssize_t total = n;
     if (needStatus && count > 1) {
@@ -505,6 +724,16 @@ ssize_t read(int fd, void* buf, size_t count) {
     }
     trackReal(b, size_t(total));
     return total;
+}
+
+// The output tap: the real write first, then a copy to the subscribers (non-blocking, dropped if they lag).
+ssize_t write(int fd, const void* buf, size_t count) {
+    static auto r = real<WriteFn>("write");
+    if (!maybeOut(fd) || !isS4()) return r(fd, buf, count);
+    const uint64_t ns = s4midi_now_ns();
+    const ssize_t n = r(fd, buf, count);
+    if (n > 0) tap(fd, buf, size_t(n), ns);
+    return n;
 }
 
 int poll(pollfd* fds, nfds_t nfds, int timeout) {

@@ -107,6 +107,35 @@ The library is loaded into `S4-service` (python) and everything it starts, so it
 named `S4` (check `/proc/self/comm`), must not block or hold locks across the app's own calls, and takes effect the
 next time the S-4 app starts. MIDI Routing's `libs4midi.so` is an example.
 
+Only one library should handle the S-4 app's MIDI: for MIDI, use the hub below rather than preloading your own.
+
+## MIDI in and out of the S-4 app
+
+MIDI Routing's `libs4midi.so` is a MIDI hub inside the S-4 app that any app can use, without code of its own in the
+S-4 app. Copy [`apps/midi-routing/src/S4MidiClient.h`](../apps/midi-routing/src/S4MidiClient.h) (MIT, header-only)
+into your app; it implements all of this. Requires MIDI Routing 1.1.0 or later (check that
+`$LAUNCHER_ROOT/apps/midi-routing/app.sh` exists and say so if it doesn't).
+
+- **Load it.** The hub is loaded only while something needs it. Register your app while your feature is on, and
+  unregister it when the feature is turned off and in `uninstall:` (an app that is removed is dropped automatically):
+
+  ```sh
+  sh "$LAUNCHER_ROOT/apps/midi-routing/midi-routing-ctl" hub-user add my-app      # or remove
+  ```
+
+  Like any hook, this takes effect the next time the S-4 app starts.
+- **Into the S-4 app.** Send complete MIDI messages, one per datagram, to the abstract unix datagram socket
+  `@s4-midi-inject`. They go into the S-4 app's DIN or USB input (MIDI Routing's setting), between the messages of
+  the real stream.
+- **Out of the S-4 app.** Bind your own (autobound) datagram socket and send any datagram to `@s4-midi-out` at least
+  every 2 s; while you do (5 s grace), every write of the S-4 app to a MIDI port is copied to you as
+  `[1][source: 'd' DIN, 'u' USB, '?'][u64 CLOCK_MONOTONIC ns, little-endian, taken before the write][the bytes]`.
+  Copies are dropped, never queued, if you fall behind; the S-4 app never waits for you.
+- **Owning the clock.** Write your pid to `/tmp/s4midi-clock-owner` (atomically; remove it when done). While that
+  process lives, the hub drops MIDI clock, start, continue and stop (`F8 FA FB FC`) from the S-4's physical MIDI
+  inputs and from every other sender to `@s4-midi-inject` (it knows the sender's pid), so the S-4 app follows only
+  you. A stale file (the process is gone) is ignored. One owner at a time: the last one to write the file wins.
+
 ## USB mass storage
 
 When the user chooses USB mass storage, the S-4 unmounts `/data` and hands the partition to a computer. An app that

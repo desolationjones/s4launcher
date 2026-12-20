@@ -42,7 +42,11 @@ key press doesn't have. Hold keys map naturally, but MIDI notes may need a "hold
 
 ### Ableton Link as a sync source
 
-**Status:** evaluated 2026-12-06, looks feasible; not started.
+**Status:** evaluated 2026-12-06, looks feasible. On `wip/midi-hub` as the Link Clock app 0.1.0 (2026-12-20):
+`link-clock` drove the S-4 app's clock from a Link peer on a Mac (24 PPQN at 100 and 140 BPM, start on the bar, stop,
+nothing lost), through the MIDI hub's clock-owner interface, and starts again by itself after a reboot. Not yet
+checked by ear. The interface below was the plan; Link Clock is its own app instead of part of MIDI Routing, because
+it is GPL (it links Link).
 
 Join a Link session over Wi-Fi and turn its tempo, beat and start/stop into MIDI clock for the S-4 app. Live isn't
 needed: Link is an open library, and many other apps and devices join the same session.
@@ -75,7 +79,11 @@ To solve:
   both. Warn about it, or let the hook drop the real clock while Link is on (see filtering below).
 - **Unknown:** how smoothly the S-4 app follows tempo changes and Start from MIDI clock. Test by ear against a Link
   metronome.
-- **Network:** discovery uses UDP multicast. Avahi's mDNS already works on the S-4's Wi-Fi, so multicast should too.
+- **Network:** discovery uses UDP multicast (224.76.78.75:20808), and that is the weak point. On the test network it
+  worked once, then after a power-down the S-4 and the Mac got none of each other's multicast (0 of 100 packets
+  either way, on 2.4 GHz and on the same 5 GHz radio), while unicast worked. The screen must say when no peers are
+  found that the router may be filtering multicast (IGMP snooping), and the S-4 being on 2.4 GHz while everything
+  else is on 5 GHz makes it worse on some routers (see Wi-Fi region under System).
 
 Interface: on the MIDI Routing screen, Link on or off, the bar length that starts align to, the timing offset and
 start/stop sync. It also shows the session's tempo and how many apps are in it. Hotkey actions: Link on / off, start
@@ -142,6 +150,24 @@ SonoBus works on the S-4 (`wip/sonobus`), but setting up a connection with the p
 was tabled for now. Revisit with a simpler way to connect, for example fixed peers or a group name typed once.
 
 ## System
+
+### Wi-Fi region (5 GHz)
+
+**Status:** built in Wireless Setup 1.2.0 on `wip/midi-hub` (2026-12-20): the region is applied at boot and survives
+a reboot. Still to do: the country picker. The plan as written:
+
+The S-4 ships without `regulatory.db`, so the kernel stays on world rules (`00`) although `wpa_supplicant.conf` says
+`country=US`, and the S-4 joins only 2.4 GHz. The kernel already trusts wireless-regdb's signing keys (`wens`,
+`sforshee`), so the official signed file is enough, without touching the root filesystem:
+- ship `regulatory.db` and `regulatory.db.p7s` (wireless-regdb, kernel.org; ISC licence) in `/opt/launcher/firmware`;
+- at boot, before Wi-Fi connects: `echo -n /opt/launcher/firmware > /sys/module/firmware_class/parameters/path`,
+  then nl80211 `RELOAD_REGDB` and `REQ_SET_REG` with the country from `wpa_supplicant.conf` (the S-4 has no `iw`:
+  `apps/wifi-setup/src/s4-regdom.c` does both in ~150 lines);
+- Wireless Setup: a country picker (it's a legal setting: wrong values can use channels that aren't allowed).
+
+Tested: the country became `US` and the S-4 joined the router's 5 GHz radio (channel 149). Changing access point
+while connected left `brcmfmac` stuck refusing scans ("Connecting: status (7)") until `wpa_cli disconnect` +
+`reconnect`, so apply the region before the first connection.
 
 ### Pi Utilities (managing the CM4)
 

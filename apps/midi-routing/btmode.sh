@@ -5,8 +5,10 @@
 #   btmode.sh status        "configured=on|off running=on|off slot=/dev/mmcblk0pN"
 #   btmode.sh set on|off    edit config.txt on the booted boot slot
 #   btmode.sh restore       back to the factory setting (used when the app is removed)
-#   btmode.sh hook          link libs4midi.so into the Launcher's hooks while Bluetooth is set on, else unlink it,
-#                           so the S-4 app runs without it unless BLE MIDI can be used (done by set and on install)
+#   btmode.sh hook          link libs4midi.so into the Launcher's hooks while Bluetooth is set on or another app has
+#                           registered as a user of the MIDI hub (data/midi-routing/hub-users, one app id per line;
+#                           ids of apps no longer installed are dropped), else unlink it, so the S-4 app runs without
+#                           it unless something can use it (done by set, by hook-user and on install)
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH
 OFF='#midi-routing-off# '
 LOG=/opt/launcher/log/launcher.log
@@ -31,8 +33,13 @@ mount_slot() {
 }
 umount_slot() { sync; umount "$MNT" 2>/dev/null; }
 configured() { grep -q '^dtoverlay=disable-bt' "$MNT/config.txt" && echo off || echo on; }
+USERS=${LAUNCHER_ROOT:-/opt/launcher}/data/midi-routing/hub-users
+users() {  # installed apps registered as hub users
+  [ -f "$USERS" ] || return 0
+  while read -r id; do [ -n "$id" ] && [ -f "${LAUNCHER_ROOT:-/opt/launcher}/apps/$id/app.sh" ] && echo "$id"; done <"$USERS"
+}
 hook() {  # needs the slot mounted
-  if [ "$(configured)" = on ]; then mkdir -p "$HOOKS" && ln -sf "$APP/libs4midi.so" "$HOOKS/libs4midi.so"
+  if [ "$(configured)" = on ] || [ -n "$(users)" ]; then mkdir -p "$HOOKS" && ln -sf "$APP/libs4midi.so" "$HOOKS/libs4midi.so"
   else rm -f "$HOOKS/libs4midi.so"; fi
 }
 running() { [ -e /sys/class/bluetooth/hci0 ] && echo on || echo off; }

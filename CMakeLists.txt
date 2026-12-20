@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(launcher CXX)
+project(launcher C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -28,6 +28,7 @@ target_link_libraries(launcher PRIVATE s4ui)
 
 add_executable(wifi-setup apps/wifi-setup/src/main.cpp)
 target_link_libraries(wifi-setup PRIVATE s4ui)
+add_executable(s4-regdom apps/wifi-setup/src/s4-regdom.c)
 
 add_executable(terminal apps/terminal/src/main.cpp apps/terminal/src/Vt.cpp)
 target_link_libraries(terminal PRIVATE s4ui util)
@@ -67,6 +68,10 @@ target_link_libraries(s4midi PRIVATE dl pthread)
 set_target_properties(s4midi PROPERTIES PREFIX "lib" OUTPUT_NAME "s4midi")
 add_executable(midi-routing apps/midi-routing/src/main.cpp)
 target_link_libraries(midi-routing PRIVATE s4ui)
+
+# Link Clock: the screen (link-clock itself links Ableton Link, GPL, and is built by apps/link-clock/build.sh)
+add_executable(link-clock-ui apps/link-clock/src/main.cpp)
+target_link_libraries(link-clock-ui PRIVATE s4ui)
 
 # Sample Server: settings screen (the SMB tools come from apps/sample-server/build.sh)
 add_executable(sample-server apps/sample-server/src/main.cpp)

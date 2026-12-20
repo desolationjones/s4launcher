@@ -23,11 +23,12 @@ case "$ID" in
   midi-routing) cp "$B/midi-routing" "$B/ble-midid" "$B/libs4midi.so" "$OUT/" ;;
   audio-routing) cp "$B/audio-routing" "$B/audio-routing-service" "$OUT/" ;;
   hotkeys) cp "$B/hotkeys" "$B/hotkeysd" "$OUT/" ;;
-  wifi-setup) cp "$B/wifi-setup" "$OUT/" ;;
+  wifi-setup) cp "$B/wifi-setup" "$B/s4-regdom" "$OUT/"; cp -R "$A/regdb" "$OUT/" ;;
   terminal) cp "$B/terminal" "$OUT/" ;;
   sample-server) cp "$B/sample-server" "$OUT/" ;;
+  link-clock) cp "$B/link-clock-ui" "$OUT/" ;;
   *) ;;
 esac
-# an app's own build step (programs not built by CMake: SonoBus, the SMB tools)
+# an app's own build step (programs not built by CMake: the SMB tools, link-clock)
 if [ -x "$A/build.sh" ]; then sh "$A/build.sh" "$OUT"; fi
 echo "$ID $(sed -n 's/^# version: //p' "$OUT/app.sh"): $OUT"
