@@ -24,6 +24,14 @@ put() {  # KEY VALUE
 }
 running() { [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; }
 hub() { grep -q '@s4-midi-inject' /proc/net/unix 2>/dev/null; }
+# on-screen message (Hotkeys and the task switcher run these commands); the Link Clock screen sets LINK_QUIET=1
+OV=$ROOT/bin/s4-overlay
+toast() { [ -z "$LINK_QUIET" ] && [ -x "$OV" ] && ("$OV" toast "$1" -s 3 >/dev/null 2>&1 &); return 0; }
+peers() { p=$(sed -n 's/^peers=//p' "$STATUS" 2>/dev/null); echo "${p:-0}"; }
+summary() {
+  t=$(sed -n 's/^tempo=//p' "$STATUS" 2>/dev/null); pl=$(sed -n 's/^playing=//p' "$STATUS" 2>/dev/null)
+  echo "Link Clock on: $(peers) peer(s), ${t:-?} BPM, $([ "$pl" = 1 ] && echo playing || echo stopped)"
+}
 
 start() {
   running && return 0
@@ -43,34 +51,36 @@ stop() {
   iwconfig wlan0 power on 2>/dev/null
   return 0
 }
-hint() { hub || echo "Restart the S-4 app (open it from the Launcher) so it can take Link's clock."; }
+HINT="Restart the S-4 app (open it from the Launcher) so it can take Link's clock."
+hint() { hub || { echo "$HINT"; toast "Link Clock: open the S-4 app again to use it"; }; }
 
 case "$1" in
   on)
     put enabled 1
-    start || { echo "Link Clock did not start: see $LOG" >&2; exit 1; }
-    hint
+    was=0; running && was=1
+    start || { echo "Link Clock did not start: see $LOG" >&2; toast "Link Clock did not start"; exit 1; }
+    if hub; then [ $was = 1 ] && toast "$(summary)" || toast "Link Clock on"; else hint; fi
     ;;
   off)
     put enabled 0
     stop
     hub_user remove
+    toast "Link Clock off"
     ;;
   toggle)
     if running; then "$0" off; else "$0" on; fi
     ;;
   follow)
     case "$2" in on) put follow 1 ;; off) put follow 0 ;; *) echo "usage: link-clock-ctl follow on|off" >&2; exit 2 ;; esac
+    toast "Link Clock: S-4 Start/Stop starts Link $2"
     running && { stop; start; }
     ;;
   status)
     if running; then
-      p=$(sed -n 's/^peers=//p' "$STATUS" 2>/dev/null); t=$(sed -n 's/^tempo=//p' "$STATUS" 2>/dev/null)
-      pl=$(sed -n 's/^playing=//p' "$STATUS" 2>/dev/null)
-      echo "Link Clock on: ${p:-0} peer(s), ${t:-?} BPM, $([ "$pl" = 1 ] && echo playing || echo stopped)"
+      summary; toast "$(summary)"
       hint
     else
-      echo "Link Clock off"
+      echo "Link Clock off"; toast "Link Clock off"
     fi
     ;;
   running) running ;;

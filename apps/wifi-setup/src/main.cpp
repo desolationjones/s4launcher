@@ -66,12 +66,13 @@ struct Net {
     std::string ssid;
     int signal = 0;  // dBm, 0 = not visible
     bool secure = true, saved = false;
+    bool band24 = false;  // saved as 2.4 GHz only
 };
 
 struct ScanResult {
-    std::string scan, saved, status;
+    std::string scan, saved, status, bands;
 };
-ScanResult doScan() { return {wifi("scan"), wifi("saved"), wifi("status")}; }  // worker thread
+ScanResult doScan() { return {wifi("scan"), wifi("saved"), wifi("status"), wifi("bands")}; }  // worker thread
 
 class WifiApp {
 public:
@@ -118,6 +119,7 @@ private:
     void connect(const std::string& ssid, const std::string& pass, bool hidden);
     void activate();
     void forget();
+    void toggleBand();
     void message(const std::string& t, std::vector<std::string> b, uint32_t c = kFg) {
         msgTitle_ = t;
         msgBody_ = std::move(b);
@@ -234,6 +236,12 @@ void WifiApp::applyScan(const ScanResult& r) {
         if (it != nets_.end()) it->saved = true;
         else nets_.push_back({s, 0, true, true});
     }
+    for (const auto& line : split(r.bands, '\n')) {
+        const auto f = split(line, '\t');
+        if (f.size() < 2 || f[0] != "2.4") continue;
+        for (auto& n : nets_)
+            if (n.saved && n.ssid == f[1]) n.band24 = true;
+    }
     sel_ = 0;
     for (size_t i = 0; i < nets_.size(); ++i)
         if (nets_[i].ssid == keep) sel_ = int(i);
@@ -299,6 +307,27 @@ void WifiApp::forget() {
     });
 }
 
+// MOD + SQUARE on a saved network: 2.4 GHz only, or any band again (wifi.sh band). For routers whose 5 GHz radio
+// misbehaves with the S-4; Wi-Fi reconnects on the allowed band.
+void WifiApp::toggleBand() {
+    if (sel_ >= int(nets_.size()) || !nets_[size_t(sel_)].saved) return;
+    const std::string s = nets_[size_t(sel_)].ssid;
+    const bool to24 = !nets_[size_t(sel_)].band24;
+    job(std::string(to24 ? "Limiting " : "Allowing every band for ") + s + (to24 ? " to 2.4 GHz ..." : " ..."), [this, s, to24] {
+        bool ok = false;
+        const std::string out = wifi("band " + quote(s) + (to24 ? " 2.4" : " any"), &ok);
+        if (ok) wifi("apply");
+        const ScanResult r = doScan();
+        return Apply([this, s, to24, ok, out, r] {
+            applyScan(r);
+            if (!ok) return message("Could not change " + s, {out}, kRed);
+            if (to24) message(s + ": 2.4 GHz only", {"The S-4 uses only this network's 2.4 GHz radio, for routers whose",
+                                                     "5 GHz radio doesn't work well with it. MOD + SQUARE undoes it."});
+            else message(s + ": any band", {"The S-4 uses this network's 2.4 GHz or 5 GHz radio, whichever is better."});
+        });
+    });
+}
+
 void WifiApp::textDone(bool ok) {
     if (!ok) {
         view_ = View::List;
@@ -338,7 +367,8 @@ Labels WifiApp::labels() const {
     switch (view_) {
     case View::List: {
         const bool saved = sel_ < int(nets_.size()) && nets_[size_t(sel_)].saved;
-        if (mod) return {"Rescan", "", saved ? "Forget" : "", ""};
+        const bool b24 = saved && nets_[size_t(sel_)].band24;
+        if (mod) return {"Rescan", saved ? (b24 ? "Any band" : "2.4 GHz") : "", saved ? "Forget" : "", ""};
         return {"Up", "Down", "Connect", "Exit"};
     }
     case View::Text: return text_.labels(mod);
@@ -360,6 +390,7 @@ void WifiApp::onInput(const InputEvent& e) {
             const Button b = Button(e.id);
             if (mod) {
                 if (b == Button::Triangle) scan();
+                else if (b == Button::Square) toggleBand();
                 else if (b == Button::Hexagon) forget();
             } else if (b == Button::Triangle) sel_ = std::max(0, sel_ - 1);
             else if (b == Button::Square) sel_ = std::min(rowCount() - 1, sel_ + 1);
@@ -433,6 +464,7 @@ void WifiApp::draw() {
             std::string tag;
             if (n.ssid == statusSsid_ && status_ == "COMPLETED") tag = "connected   ";
             else if (n.saved) tag = "saved   ";
+            if (n.band24) tag += "2.4 GHz only   ";
             tag += n.signal ? std::to_string(n.signal) + " dBm" : "not in range";
             tag += n.secure ? "  secured" : "  open";
             const int tw = f.width(tag, kSmallPx);

@@ -91,7 +91,7 @@ networks it has joined.
 |---|---|---|
 | Select knob | Turn: move through the networks. Press: connect | |
 | TRIANGLE | Up | Scan again |
-| SQUARE | Down | |
+| SQUARE | Down | A saved network: 2.4 GHz only, or any band again |
 | HEXAGON | Connect to the network | Forget a saved network |
 | CIRCLE | Exit (while scanning or connecting: cancel) | |
 
@@ -109,6 +109,9 @@ types directly.
 - 5 GHz networks: the S-4 now uses the country in its Wi-Fi settings (a factory S-4 ignores it and stays on 2.4 GHz
   for most networks).
 - Network names with special characters, such as the apostrophe in an iPhone's "Name’s iPhone" hotspot, work.
+- **2.4 GHz only** (MOD + SQUARE on a saved network): for routers whose 5 GHz radio doesn't work well with the S-4.
+  The list shows "2.4 GHz only" next to the network. One router passed no Link traffic to the S-4 on its 5 GHz radio;
+  see [Link Clock](#link-clock).
 - Scanning, saving and connecting never lock up the screen: CIRCLE cancels the wait. If Wi-Fi doesn't answer for 10
   seconds, a message says so; restart the S-4 if it keeps happening.
 
@@ -262,7 +265,8 @@ The knob or TRIANGLE / SQUARE choose a setting, the knob press or HEXAGON change
   clock arriving on the physical MIDI inputs is ignored.
 - The first time it is turned on, open the S-4 app from the Launcher again so it can take the clock.
 - If no Link apps are found although both are on the same network, the router may be blocking the multicast Link
-  uses to find other apps; a phone hotspot usually works.
+  uses to find other apps. Some routers do this only on their 5 GHz radio: limit the network to 2.4 GHz in Wireless
+  Setup (MOD + SQUARE). A phone hotspot usually works too.
 - Link Clock includes Ableton Link and is licensed GPL-2.0-or-later (the rest of the Launcher is MIT).
 
 ### Hotkey actions

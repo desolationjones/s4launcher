@@ -88,7 +88,7 @@ private:
     void job(const std::string& args, const std::string& fail) {
         if (busy_.exchange(true)) return toast("Busy, try again in a moment");
         std::thread([this, args, fail] {
-            const int st = system(("sh ./link-clock-ctl " + args + " >/dev/null 2>&1").c_str());
+            const int st = system(("LINK_QUIET=1 sh ./link-clock-ctl " + args + " >/dev/null 2>&1").c_str());
             jobFail_ = st == 0 ? "" : fail;
             done_ = true;
             busy_ = false;
@@ -162,7 +162,7 @@ private:
             info.push_back("Tempo " + (st("tempo").empty() ? std::string("?") : st("tempo")) + " BPM, " +
                            (st("playing") == "1" ? "playing" : "stopped") + ".");
             if (!hub) info.push_back("The S-4 app can't receive the clock yet: open it from the Launcher again (it loads MIDI Routing's hub when it starts).");
-            if (peers == "0") info.push_back("No Link peers found. Both devices must be on the same network, and some routers block the multicast Link uses (a phone hotspot usually works).");
+            if (peers == "0") info.push_back("No Link peers found. Both devices must be on the same network. Some routers block the multicast Link uses, some only on 5 GHz: try 2.4 GHz only in Wireless Setup (MOD + SQUARE), or a phone hotspot.");
             info.push_back("On the S-4, set the clock source to MIDI " + midiInput() + " (the input MIDI Routing uses). Clock on the physical MIDI inputs is ignored while Link Clock is on.");
         }
         int y = y0 + Count * rowH + 26;

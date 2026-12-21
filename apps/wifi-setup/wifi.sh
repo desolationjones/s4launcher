@@ -6,6 +6,8 @@
 #                               Replaces any saved network with that SSID. Prints "changed" or "unchanged".
 #   wifi.sh forget SSID         removes every network block for SSID
 #   wifi.sh saved               saved SSIDs, one per line
+#   wifi.sh band SSID any|2.4   which band a saved network may use (2.4 = 2.4 GHz only); kept by "add"
+#   wifi.sh bands               "band<TAB>ssid" for each saved network limited to a band
 #   wifi.sh apply               makes wpa_supplicant re-read the config
 #   wifi.sh scan                "signal<TAB>flags<TAB>ssid" per visible network, strongest first
 #   wifi.sh status              "state ssid ip" of wlan0
@@ -69,6 +71,15 @@ blocks() {
     END { if (mode == "drop") printf "%s", pre }' "$1"
 }
 
+# 2.4 GHz only: wpa_supplicant's freq_list limits a network to these channels (1-14), for routers whose 5 GHz radio
+# misbehaves with a device (on one router it passed no multicast between its clients, so Ableton Link found no peers)
+FREQ24="2412 2417 2422 2427 2432 2437 2442 2447 2452 2457 2462 2467 2472 2484"
+
+# with_freq FREQS: the network block on stdin with its freq_list replaced by FREQS (empty: removed)
+with_freq() {
+  awk -v f="$1" '/^[ \t]*freq_list=/ { next } /^[ \t]*\}/ && f != "" { printf "\tfreq_list=%s\n", f } { print }'
+}
+
 build_block() {  # SSID HIDDEN
   echo "network={"
   printf '\t%s\n' "$(ssid_line "$1")"
@@ -97,6 +108,8 @@ case "$1" in
     [ -f "$CONF" ] || printf 'ctrl_interface=/run/wpa_supplicant\nupdate_config=1\n' >"$CONF"
     block=$(build_block "$ssid" "$hidden") || exit 1
     current=$(blocks "$CONF" "$ssid" keep)
+    freq=$(printf '%s\n' "$current" | sed -n 's/^[[:space:]]*freq_list=//p' | head -n 1)
+    [ -n "$freq" ] && block=$(printf '%s\n' "$block" | with_freq "$freq")
     if [ "$current" = "$block" ] && { [ -z "$WIFI_COUNTRY" ] || grep -q '^[[:space:]]*country=' "$CONF"; }; then
       echo unchanged; exit 0
     fi
@@ -126,6 +139,29 @@ case "$1" in
   conf)
     echo "$CONF"
     ;;
+  band)
+    ssid=$2
+    case "$3" in any) freq= ;; 2.4) freq=$FREQ24 ;; *) echo "usage: wifi.sh band SSID any|2.4" >&2; exit 2 ;; esac
+    current=$(blocks "$CONF" "$ssid" keep)
+    [ -n "$current" ] || { echo "$ssid is not saved" >&2; exit 1; }
+    block=$(printf '%s\n' "$current" | with_freq "$freq")
+    [ "$block" = "$current" ] && { echo unchanged; exit 0; }
+    tmp=/tmp/wifi.$$
+    blocks "$CONF" "$ssid" drop >"$tmp" || exit 1
+    [ -s "$tmp" ] && [ "$(tail -c 1 "$tmp" | od -An -c | tr -d ' ')" != '\n' ] && echo >>"$tmp"
+    printf '%s\n' "$block" >>"$tmp"
+    write_conf "$tmp" || { rm -f "$tmp"; echo "cannot write $CONF" >&2; exit 1; }
+    rm -f "$tmp"
+    echo changed
+    ;;
+  bands)
+    awk '/^[ \t]*network[ \t]*=/ { s = ""; b = "" }
+      /^[ \t]*ssid=/ { s = $0; sub(/^[ \t]*ssid=/, "", s); sub(/[ \t\r]+$/, "", s)
+        if (s ~ /^".*"$/) s = substr(s, 2, length(s) - 2)
+        else { o = ""; for (i = 1; i < length(s); i += 2) o = o sprintf("%c", ("0x" substr(s, i, 2)) + 0); s = o } }
+      /^[ \t]*freq_list=/ { b = ($0 ~ /=24/ && $0 !~ / 5[0-9][0-9][0-9]/) ? "2.4" : "custom" }
+      /^[ \t]*\}/ { if (s != "" && b != "") print b "\t" s; s = ""; b = "" }' "$CONF"
+    ;;
   apply)
     rfkill unblock wifi 2>/dev/null
     [ -x "$(dirname "$0")/s4-regdom" ] && sh "$(dirname "$0")/region.sh" apply >/dev/null 2>&1
@@ -146,7 +182,7 @@ case "$1" in
     printf '%s\t%s\t%s\n' "${state:-DOWN}" "$ssid" "$ip"
     ;;
   *)
-    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

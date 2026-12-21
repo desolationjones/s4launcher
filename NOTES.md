@@ -43,7 +43,9 @@ Internals of the smaller apps:
   moment of nl80211 `RELOAD_REGDB`, puts the path back, then `REQ_SET_REG` with the config's country, through
   `s4-regdom` (`src/s4-regdom.c`; the S-4 has no `iw`). `wifi.sh apply` runs it too. Changing access point while
   connected once left `brcmfmac` refusing scans ("Connecting: status (7)") until `wpa_cli disconnect` + `reconnect`,
-  which is why the region is applied before the first connection.
+  which is why the region is applied before the first connection. Band (1.2.0): `wifi.sh band SSID any|2.4` sets or
+  removes the network block's `freq_list` (channels 1-14); `add` keeps it, `bands` lists it, and the screen toggles
+  it with MOD + SQUARE.
 - **Link Clock** (`apps/link-clock`, 0.1.0, `wip/midi-hub`): `link-clock` joins an Ableton Link session and drives the
   S-4 app's clock through the MIDI hub (`S4MidiClient.h`): it owns the clock, sends 24 PPQN `F8` on Link's timeline
   (also while stopped, so the tempo shows), Start on a bar line of the session and Stop from Link's start/stop sync;
@@ -53,7 +55,13 @@ Internals of the smaller apps:
   (it drops the multicast Link discovers peers with), and starts the service; `S42link-clock` starts it at boot if it
   was left on (`data/link-clock/link.conf`). Status: `/tmp/link-clock.status` (peers, tempo, playing, `hub=0` when
   the S-4 app doesn't have the hub yet), log `/tmp/link-clock.log`. Link discovery is UDP multicast (224.76.78.75):
-  routers that filter it leave Link with no peers; the screen says so.
+  routers that filter it leave Link with no peers; the screen says so. Two traps found on the test router (0.1.1):
+  with IGMP snooping, a group joined before Wi-Fi finished connecting (boot) or before a reconnect is never
+  announced again (Linux reports on join and on queries only), so `link-clock` turns Link off and on, which rejoins,
+  5 s after the network changes and every 30 s while it has no peers; and its 5 GHz radio passed no multicast
+  between two of its clients at all (S-4 and Mac both on it: 0 of 100 packets either way, rejoined or not), while
+  S-4 on 2.4 GHz and Mac on 5 GHz worked, hence Wireless Setup's 2.4 GHz option. The ctl's actions show
+  `s4-overlay` toasts (Hotkeys, task switcher); the screen sets `LINK_QUIET=1`.
 - **Terminal** runs `/bin/sh -l` on a pty with a VT102 emulator (`apps/terminal/src/Vt.cpp`).
 - **Hotkeys** turns hotkeys inside the S-4 app on with `/opt/launcher/hook.enabled` (set on first install).
 

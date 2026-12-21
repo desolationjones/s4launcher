@@ -164,6 +164,8 @@ The S-4 ships without `regulatory.db`, so the kernel stays on world rules (`00`)
   then nl80211 `RELOAD_REGDB` and `REQ_SET_REG` with the country from `wpa_supplicant.conf` (the S-4 has no `iw`:
   `apps/wifi-setup/src/s4-regdom.c` does both in ~150 lines);
 - Wireless Setup: a country picker (it's a legal setting: wrong values can use channels that aren't allowed).
+- Done: a per-network "2.4 GHz only" option (MOD + SQUARE), because the test router's 5 GHz radio passed no
+  multicast between its clients, which broke Link once the S-4 could use 5 GHz.
 
 Tested: the country became `US` and the S-4 joined the router's 5 GHz radio (channel 149). Changing access point
 while connected left `brcmfmac` stuck refusing scans ("Connecting: status (7)") until `wpa_cli disconnect` +

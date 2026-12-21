@@ -10,6 +10,9 @@
 // S-4 app, so clock can't be delivered) and s4out= (clock ticks seen from the S-4 app's MIDI output).
 #include <ableton/Link.hpp>
 
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
 
@@ -27,6 +30,23 @@
 namespace {
 std::atomic<bool> quit{false};
 void onSignal(int) { quit = true; }
+
+// The set of up, non-loopback interfaces with an IPv4 address ("wlan0=10.0.0.5 ..."): changes when Wi-Fi
+// (re)connects or the address changes.
+std::string networkKey() {
+    std::string key;
+    ifaddrs* list = nullptr;
+    if (getifaddrs(&list) != 0) return key;
+    for (ifaddrs* a = list; a; a = a->ifa_next) {
+        if (!a->ifa_addr || a->ifa_addr->sa_family != AF_INET || (a->ifa_flags & IFF_LOOPBACK) ||
+            !(a->ifa_flags & IFF_UP) || !(a->ifa_flags & IFF_RUNNING))
+            continue;
+        const auto ip = reinterpret_cast<sockaddr_in*>(a->ifa_addr)->sin_addr.s_addr;
+        key += std::string(a->ifa_name) + "=" + std::to_string(ip) + " ";
+    }
+    freeifaddrs(list);
+    return key;
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -113,6 +133,22 @@ int main(int argc, char** argv) {
     uint64_t outClock = 0;
     auto lastOutReport = std::chrono::steady_clock::now();
     auto lastStatus = std::chrono::steady_clock::time_point{};
+    // Rejoining Link's multicast group. Linux announces a group membership to the network (IGMP) only when the group
+    // is joined or the router asks. Routers that filter multicast by those announcements (IGMP snooping) never learn
+    // about the S-4 if the join happened before Wi-Fi finished connecting (at boot) or Wi-Fi reconnected since, and
+    // Link then finds no peers until the router is restarted. So Link is turned off and on (closing and reopening its
+    // sockets, which joins again) a few seconds after the network changes, and every 30 s while there are no peers.
+    using Clock = std::chrono::steady_clock;
+    std::string net = networkKey();
+    auto netChanged = Clock::now(), lastCheck = Clock::now(), lastRejoin = Clock::now();
+    bool rejoinPending = true;  // once after start: the boot-time join may have gone out too early
+    auto rejoin = [&](const char* why) {
+        link.enable(false);
+        link.enable(true);
+        lastRejoin = Clock::now();
+        std::printf("link: rejoined (%s)\n", why);
+        std::fflush(stdout);
+    };
     auto writeStatus = [&] {
         if (statusPath.empty()) return;
         const auto st = link.captureAppSessionState();
@@ -130,6 +166,17 @@ int main(int argc, char** argv) {
         if (std::chrono::steady_clock::now() - lastStatus > std::chrono::milliseconds(500)) {
             lastStatus = std::chrono::steady_clock::now();
             writeStatus();
+        }
+        if (Clock::now() - lastCheck > std::chrono::seconds(1)) {
+            lastCheck = Clock::now();
+            const std::string k = networkKey();
+            if (k != net) net = k, netChanged = Clock::now(), rejoinPending = true;
+            if (rejoinPending && !net.empty() && Clock::now() - netChanged > std::chrono::seconds(5)) {
+                rejoinPending = false;
+                rejoin("network up");
+            } else if (!net.empty() && link.numPeers() == 0 && Clock::now() - lastRejoin > std::chrono::seconds(30)) {
+                rejoin("no peers");
+            }
         }
         tap.renew();
         pollfd p{tap.fd(), POLLIN, 0};
