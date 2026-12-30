@@ -104,7 +104,7 @@ with `lib/libs4hook.so` when the Hotkeys app has turned that on). An app adds a 
 ```
 
 The library is loaded into `S4-service` (python) and everything it starts, so it must do nothing outside the process
-named `S4` (check `/proc/self/comm`), must not block or hold locks across the app's own calls, and takes effect the
+named `S4` (check `/proc/self/exe`, or `/proc/self/comm` while loading: the S-4 app renames its main thread later), must not block or hold locks across the app's own calls, and takes effect the
 next time the S-4 app starts. MIDI Routing's `libs4midi.so` is an example.
 
 Only one library should handle the S-4 app's MIDI: for MIDI, use the hub below rather than preloading your own.
@@ -113,7 +113,7 @@ Only one library should handle the S-4 app's MIDI: for MIDI, use the hub below r
 
 MIDI Routing's `libs4midi.so` is a MIDI hub inside the S-4 app that any app can use, without code of its own in the
 S-4 app. Copy [`apps/midi-routing/src/S4MidiClient.h`](../apps/midi-routing/src/S4MidiClient.h) (MIT, header-only)
-into your app; it implements all of this. Requires MIDI Routing 1.1.0 or later (check that
+into your app; it implements all of this. Requires MIDI Routing 1.1.2 or later (check that
 `$LAUNCHER_ROOT/apps/midi-routing/app.sh` exists and say so if it doesn't).
 
 - **Load it.** The hub is loaded only while something needs it. Register your app while your feature is on, and
@@ -134,7 +134,58 @@ into your app; it implements all of this. Requires MIDI Routing 1.1.0 or later (
 - **Owning the clock.** Write your pid to `/tmp/s4midi-clock-owner` (atomically; remove it when done). While that
   process lives, the hub drops MIDI clock, start, continue and stop (`F8 FA FB FC`) from the S-4's physical MIDI
   inputs and from every other sender to `@s4-midi-inject` (it knows the sender's pid), so the S-4 app follows only
-  you. A stale file (the process is gone) is ignored. One owner at a time: the last one to write the file wins.
+  you. A stale file (the process is gone) is ignored. One owner at a time: hold an
+  exclusive `flock` on `/tmp/s4midi-clock-owner.lock` while you own it, and if you can't get the lock, tell the user
+  which app syncs the S-4 instead of sending (`ClockOwner` in the header does the locking).
+
+## Buttons of the front panel
+
+From Launcher 1.5.0 an app can watch, claim or press front-panel buttons through the input service, while another app
+(the S-4 app or any app made with `s4ui`) is in front. Don't write your own hook for this: two programs hiding or
+pressing buttons in their own way undo each other. In the S-4 app it needs the hook the Hotkeys app turns on.
+
+A press goes through these steps. Who gets it is decided when the button goes down and doesn't change until it is up.
+
+1. The panel, and presses that apps send.
+2. Hotkeys watches. No claim can keep a press from it, so the task switcher always works.
+3. A prompt or the task switcher, if one is open.
+4. A claim that matches. The app in front doesn't see the press.
+5. The app in front.
+
+Talk to it over the abstract `SOCK_SEQPACKET` socket `@s4-input`, one text line per packet; C++ apps can copy
+[`lib/InputClient.h`](../lib/InputClient.h) (MIT, header-only). Closing the connection, or a crash, drops all your
+claims and lets go of the buttons you hold. If the service restarts, connect again and repeat your claims.
+
+| Send | |
+|---|---|
+| `hello NAME` | Your app's name, shown to others. Answer: `ok hello 1` (the protocol version), then `front NAME` now and whenever another program comes to the front (`S4`, `launcher`, `none`) |
+| `watch` | Get every press: `down PLAY to=front from=panel ms=…`, `up PLAY …`. `to` is `front`, `prompt` or the claiming app; `from` is `panel` or the app that sent it |
+| `claim N BUTTONS [any\|with=BUTTONS] [front=NAME]` | Take presses of these buttons; `N` is your number for the claim. Matches only while nothing else is held, or exactly the `with` buttons, or `any`. Answer: `ok N`, or `busy N BUTTONS APP` if another app has them. Then you get `down PLAY claim=N from=panel ms=…` and `up PLAY claim=N …` |
+| `release N` | Give a claim up |
+| `hold BUTTONS [below]` | Hold these buttons down until the next `hold`; `hold -` lets go. They add to the panel and to other apps' presses. Your own presses don't match your own claims. `below` goes past claims to the app in front (not past an open prompt), to pass on a press you claimed |
+| `status` | The program in front, all claims and held buttons, then `end` |
+
+`BUTTONS` are names joined with `+`: `PROJECT CONFIG MOD TRIANGLE SQUARE HEXAGON CIRCLE MATERIAL GRANULAR FILTER COLOR
+SPACE PLAY COPY CLEAR CTRL TRACK SCENE MIX PERFORM TEMP`, and `SELECT P1 … P8` for pressing a knob. Turning knobs isn't
+covered yet.
+
+Rules for claims:
+- Claim as little as possible: name the program (`front=S4`), leave out `any`, and release the claim whenever your
+  feature doesn't need the button.
+- Never leave a button dead. If what the press should do doesn't happen, pass it on with `hold … below`.
+- Tell the user when a claim is `busy`, naming the app that has it.
+- Read your socket: a client that stops reading is disconnected.
+
+This keeps apps from getting in each other's way; it is not a security boundary, since every app runs as root.
+
+From a shell or for testing (`/opt/launcher/bin/s4-input`):
+
+```sh
+s4-input status                      # who is in front, and who claims what
+s4-input watch                       # print presses
+s4-input press PROJECT+CONFIG 100    # press buttons for 100 ms
+s4-input claim PLAY front=S4         # hold a claim and print its presses, until Ctrl-C
+```
 
 ## USB mass storage
 

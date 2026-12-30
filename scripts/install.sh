@@ -50,7 +50,7 @@ log "system: $(uname -sm), $(grep PRETTY_NAME /etc/os-release 2>/dev/null | cut 
 [ -n "$NEW" ] || finish 1 "no VERSION file in $PKG (incomplete copy?)"
 [ "$(uname -m)" = aarch64 ] || finish 1 "this is not an S-4 (architecture $(uname -m))"
 [ -x /usr/bin/S4-service ] || finish 1 "/usr/bin/S4-service missing: this does not look like an S-4"
-for f in bin/launcher bin/launcher-pkg bin/launcher-ctl bin/launcher-msd bin/launcher-safemode bin/s4-overlay lib/libs4hook.so S30s4 uninstall.sh apps/factory/app.sh; do
+for f in bin/launcher bin/launcher-pkg bin/launcher-ctl bin/launcher-msd bin/launcher-safemode bin/s4-overlay bin/s4-input lib/libs4hook.so S30s4 uninstall.sh apps/factory/app.sh; do
   [ -f "$PKG/$f" ] || finish 1 "missing $f in $PKG (incomplete copy?)"
 done
 if [ -f "$PKG/SHA256SUMS" ]; then
@@ -125,6 +125,9 @@ put "$PKG/bin/launcher-ctl" "$ROOT/bin/launcher-ctl" 755
 put "$PKG/bin/launcher-msd" "$ROOT/bin/launcher-msd" 755
 put "$PKG/bin/launcher-safemode" "$ROOT/bin/launcher-safemode" 755
 put "$PKG/bin/s4-overlay" "$ROOT/bin/s4-overlay" 755
+put "$PKG/bin/s4-input" "$ROOT/bin/s4-input" 755
+# the running input service is the old version: the Launcher starts the new one
+for p in $(pidof s4-input); do kill "$p" 2>/dev/null; done
 mkdir -p "$ROOT/lib"
 put "$PKG/lib/libs4hook.so" "$ROOT/lib/libs4hook.so" 644
 put "$PKG/uninstall.sh" "$ROOT/uninstall.sh" 755

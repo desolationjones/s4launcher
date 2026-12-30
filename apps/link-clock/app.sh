@@ -2,11 +2,11 @@
 # === LAUNCHER APP ===
 # id: link-clock
 # name: Link Clock
-# version: 0.1.1
+# version: 0.3.0
 # description: Ableton Link over Wi-Fi: the S-4 follows the tempo and start/stop of Link apps on the same network.
 # exec: ./link-clock-ui
 # mode: foreground
-# requires: launcher>=1.4.1, midi-routing>=1.1.0
+# requires: launcher>=1.4.1, midi-routing>=1.1.2
 # services: S42link-clock
 # install: sh ./app.sh install
 # uninstall: sh ./app.sh uninstall

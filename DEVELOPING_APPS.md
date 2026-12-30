@@ -123,6 +123,11 @@ The same control always does the same kind of thing, in every app:
   user changes something.
 - **Errors say what to do next:** "Could not connect. Check the password (forget the network and add it again)."
 
+## Using front-panel buttons from the background
+
+A service or action that needs a button while another app is in front asks the input service for it (`docs/app-format.md`,
+"Buttons of the front panel"). It tells apps when a button is taken and makes sure a crash never leaves one blocked.
+
 ## Style guide: feedback, prompts and restarts
 
 Messages and questions from scripts and actions go through `/opt/launcher/bin/s4-overlay`, so they appear over any app,

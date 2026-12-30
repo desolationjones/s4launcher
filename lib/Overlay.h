@@ -25,6 +25,8 @@
 #include <cstring>
 #include <thread>
 
+#include "Input.h"
+
 namespace s4ov {
 
 constexpr const char* kPath = "/dev/shm/s4-overlay";
@@ -93,12 +95,19 @@ inline void* open(bool create) {
 // ---- panel mirror (publisher side: whoever reads the panel) ------------------------------------------------------
 
 // Call right after each 6-byte panel read: applies injected presses, publishes the bytes, then hides captured bits
-// from the caller. Also expires the overlay of a dead owner (checked about once a second).
-inline void publishPanel(void* base, uint8_t* rx) {
+// from the caller. Also expires the overlay of a dead owner (checked about once a second). `in` adds the input service's
+// buttons and claims (Input.h); base may be null (no overlay yet).
+inline void publishPanel(void* base, uint8_t* rx, s4in::Reader& in) {
+    if (!base) {
+        in.merge(rx);
+        in.filter(rx, nullptr);
+        return;
+    }
     Header* h = header(base);
     const uint64_t t = nowMs();
     if (t < ld(h->injectUntilMs))
         for (int i = 0; i < 6; ++i) rx[i] = uint8_t(rx[i] & ~h->inject[i]);
+    in.merge(rx);
     const uint32_t s = ld(h->panelSeq);
     st(h->panelSeq, s + 1);
     std::memcpy(h->raw, rx, 6);
@@ -115,6 +124,7 @@ inline void publishPanel(void* base, uint8_t* rx) {
         }
     }
     st(h->publishMs, t);
+    in.filter(rx, h->capture);
     for (int i = 0; i < 6; ++i) rx[i] = uint8_t(rx[i] | h->capture[i]);
 }
 

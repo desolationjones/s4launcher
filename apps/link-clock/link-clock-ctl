@@ -23,10 +23,14 @@ put() {  # KEY VALUE
   { grep -v "^$1=" "$CONF" 2>/dev/null; echo "$1=$2"; } >"$CONF.tmp" && mv "$CONF.tmp" "$CONF"
 }
 running() { [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; }
-hub() { grep -q '@s4-midi-inject' /proc/net/unix 2>/dev/null; }
+# both sockets: the MIDI library of another app may offer only the first
+hub() { grep -q '@s4-midi-inject' /proc/net/unix 2>/dev/null && grep -q '@s4-midi-out' /proc/net/unix 2>/dev/null; }
 # on-screen message (Hotkeys and the task switcher run these commands); the Link Clock screen sets LINK_QUIET=1
 OV=$ROOT/bin/s4-overlay
 toast() { [ -z "$LINK_QUIET" ] && [ -x "$OV" ] && ("$OV" toast "$1" -s 3 >/dev/null 2>&1 &); return 0; }
+# LINK AUDIO BRIDGE (another app that syncs the S-4 to Link): this file exists while its tempo sync is on
+other() { [ -f "$ROOT/apps/link/app.sh" ] && [ -f "$ROOT/data/link/midi.enabled" ]; }
+OTHER="The Link app already syncs the S-4. Turn off its LINK Tempo Sync to use Link Clock."
 peers() { p=$(sed -n 's/^peers=//p' "$STATUS" 2>/dev/null); echo "${p:-0}"; }
 summary() {
   t=$(sed -n 's/^tempo=//p' "$STATUS" 2>/dev/null); pl=$(sed -n 's/^playing=//p' "$STATUS" 2>/dev/null)
@@ -41,6 +45,7 @@ start() {
   iwconfig wlan0 power off 2>/dev/null
   args="--status $STATUS"
   [ "$(get follow)" = 1 ] && args="$args --follow"
+  lead=$(get lead); [ -n "$lead" ] && args="$args --lead $lead"  # ms; no setting in the app, set by hand in link.conf
   start-stop-daemon -b -S -m -p "$PIDFILE" -x /bin/sh -- -c "exec '$APP/link-clock' $args >>'$LOG' 2>&1"
   sleep 1
   running
@@ -56,6 +61,7 @@ hint() { hub || { echo "$HINT"; toast "Link Clock: open the S-4 app again to use
 
 case "$1" in
   on)
+    other && { echo "$OTHER" >&2; toast "The Link app already syncs the S-4"; exit 3; }
     put enabled 1
     was=0; running && was=1
     start || { echo "Link Clock did not start: see $LOG" >&2; toast "Link Clock did not start"; exit 1; }
@@ -87,6 +93,7 @@ case "$1" in
   hub) hub ;;
   boot)
     [ "$(get enabled)" = 1 ] || exit 0
+    other && { echo "$OTHER"; exit 0; }  # stays turned on for when the other app no longer syncs
     start
     ;;
   halt) stop ;;

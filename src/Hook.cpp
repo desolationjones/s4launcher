@@ -59,7 +59,8 @@ extern "C" int ioctl(int fd, unsigned long request, ...) {
                 lastShmTry = s4ov::nowMs();
                 shm = s4ov::open(false);
             }
-            if (shm) s4ov::publishPanel(shm, reinterpret_cast<uint8_t*>(uintptr_t(t->rx_buf)));
+            static s4in::Reader* input = new s4in::Reader;  // never destroyed: this thread may outlive main()
+            s4ov::publishPanel(shm, reinterpret_cast<uint8_t*>(uintptr_t(t->rx_buf)), *input);
         }
         return r;
     }

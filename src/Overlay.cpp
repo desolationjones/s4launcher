@@ -23,6 +23,7 @@
 
 #include <fstream>
 
+#include "InputClient.h"
 #include "Overlay.h"
 #include "Packages.h"
 #include "Ui.h"
@@ -227,6 +228,22 @@ int prompt(const std::string& title, const std::vector<std::string>& body, const
 }
 
 int inject(const std::string& spec, int ms) {
+    // through the input service, so it adds to what others hold; without it, directly
+    s4input::Client in("s4-overlay inject");
+    if (in.connect()) {
+        in.send("hold " + spec);
+        std::string l;
+        for (int i = 0; i < 100 && l.rfind("ok hold", 0) != 0 && l.rfind("error hold", 0) != 0; ++i)
+            if (!in.receive(l)) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        if (l.rfind("ok hold", 0) != 0) {
+            std::fprintf(stderr, "%s\n", l.c_str());
+            return 1;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        in.close();  // lets go
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        return 0;
+    }
     uint8_t mask[8]{};
     for (const auto& name : split(spec, '+')) {
         bool found = false;
@@ -248,6 +265,7 @@ int inject(const std::string& spec, int ms) {
     std::memcpy(h->inject, mask, sizeof mask);
     s4ov::st(h->injectUntilMs, now() + uint64_t(ms));
     std::this_thread::sleep_for(std::chrono::milliseconds(ms + 20));
+    std::memset(h->inject, 0, sizeof h->inject);  // or the next one to extend injectUntilMs presses them again
     return 0;
 }
 

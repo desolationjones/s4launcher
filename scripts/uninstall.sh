@@ -20,6 +20,7 @@ if [ "$1" = "--purge" ]; then
   done
   # the mass-storage wrapper goes when the last app hook does; make sure the factory script is back
   [ -x "$ROOT/bin/launcher-msd" ] && rm -f "$ROOT"/msd.d/* && "$ROOT/bin/launcher-msd" remove none
+  for p in $(pidof s4-input); do kill "$p" 2>/dev/null; done
   cd / && rm -rf "$ROOT"
   sync
   echo "removed $ROOT"

@@ -1198,6 +1198,23 @@ int splash(const std::string& msg, int seconds) {
 
 }  // namespace
 
+// The front-panel input service (s4-input) outlives the Launcher; if it runs already, the new one exits at once.
+void startInputService() {
+    const std::string bin = launcher::rootDir() + "/bin/s4-input";
+    const pid_t pid = fork();
+    if (pid == 0) {
+        if (fork() != 0) _exit(0);  // init adopts it
+        setsid();
+        for (int sig = 1; sig < NSIG; ++sig) signal(sig, SIG_DFL);
+        for (int fd = 3; fd < 1024; ++fd) close(fd);
+        const int null = open("/dev/null", O_RDWR);
+        for (int fd = 0; fd < 3; ++fd) dup2(null, fd);
+        execl(bin.c_str(), "s4-input", "daemon", static_cast<char*>(nullptr));
+        _exit(127);
+    }
+    if (pid > 0) waitpid(pid, nullptr, 0);
+}
+
 int main(int argc, char** argv) {
     bool boot = false;
     std::string splashText, launchId;
@@ -1227,5 +1244,6 @@ int main(int argc, char** argv) {
         fprintf(stderr, "launcher: already running\n");
         return 0;
     }
+    startInputService();
     return App().run(boot, launchId);
 }

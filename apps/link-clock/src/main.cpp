@@ -54,6 +54,10 @@ std::string midiInput() {  // where MIDI Routing feeds the S-4 app: din or usb
     return s == "usb" ? "USB" : "DIN";
 }
 
+bool otherLink() {  // LINK AUDIO BRIDGE, another app that syncs the S-4 to Link, with its tempo sync on
+    return access("/opt/launcher/apps/link/app.sh", F_OK) == 0 && access("/opt/launcher/data/link/midi.enabled", F_OK) == 0;
+}
+
 class App {
 public:
     int run();
@@ -96,7 +100,7 @@ private:
         dirty_ = true;
     }
     void activate() {
-        if (sel_ == Enabled) job(running_ ? "off" : "on", "Could not start: see /tmp/link-clock.log");
+        if (sel_ == Enabled) job(running_ ? "off" : "on", otherLink() ? "The Link app already syncs the S-4" : "Could not start: see /tmp/link-clock.log");
         else if (sel_ == Follow) job(std::string("follow ") + (on("follow") ? "off" : "on"), "Could not change it");
     }
     Labels labels() const { return {"Up", "Down", "Change", "Exit"}; }
@@ -155,7 +159,10 @@ private:
             c.text(f, Canvas::kW - 16 - vw, y + 34, vs, kSmallPx + 2, sel ? rgb(60, 60, 60) : v ? kFg : kDim);
         }
         std::vector<std::string> info;
-        if (!running_) {
+        if (otherLink()) {
+            info = {"The Link app already syncs the S-4 to Link, so Link Clock sends nothing.",
+                    "To use Link Clock instead, turn off LINK Tempo Sync in the Link app."};
+        } else if (!running_) {
             info = {"Turn on Link Clock to sync the S-4 with Link apps on the same Wi-Fi network.",
                     "It stays on after a restart until you turn it off here."};
         } else {
@@ -174,7 +181,7 @@ private:
             y += 6;
         }
         const char* desc = sel_ == Enabled ? "Follows the Link session's tempo; Start/Stop follow Link's start/stop sync."
-                                           : "When the S-4 sends Start/Stop (MIDI clock output on), start/stop the Link session.";
+                                           : "When the S-4 starts or stops, start/stop the Link session.";
         c.text(f, 8, kFooterY - 16, f.fit(desc, kSmallPx - 2, Canvas::kW - 16), kSmallPx - 2, kDim);
         drawFooter(c, f, labels());
         scr_.footerLeds(labels(), false);

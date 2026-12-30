@@ -45,8 +45,12 @@ Internals of the smaller apps:
   connected once left `brcmfmac` refusing scans ("Connecting: status (7)") until `wpa_cli disconnect` + `reconnect`,
   which is why the region is applied before the first connection. Band (1.2.0): `wifi.sh band SSID any|2.4` sets or
   removes the network block's `freq_list` (channels 1-14); `add` keeps it, `bands` lists it, and the screen toggles
-  it with MOD + SQUARE.
-- **Link Clock** (`apps/link-clock`, 0.1.0, `wip/midi-hub`): `link-clock` joins an Ableton Link session and drives the
+  it with MOD + SQUARE. `freq_list` alone does nothing lasting: the chip's firmware picks the access point itself,
+  when joining and when roaming, and went back to 5 GHz after a restart. So `region.sh band` (at boot, before the
+  first connection, and on `wifi.sh apply`) sets the firmware's own band (`WLC_SET_BAND` through brcmfmac's nl80211
+  vendor command, `s4-regdom band`) while any saved network is limited (1.2.1). It is one setting for all networks.
+  Turning off firmware roaming (`roam_off`) isn't enough: the first join still chose 5 GHz.
+- **Link Clock** (`apps/link-clock`, 0.3.0, `wip/midi-hub`): `link-clock` joins an Ableton Link session and drives the
   S-4 app's clock through the MIDI hub (`S4MidiClient.h`): it owns the clock, sends 24 PPQN `F8` on Link's timeline
   (also while stopped, so the tempo shows), Start on a bar line of the session and Stop from Link's start/stop sync;
   with "follow" the S-4's own Start/Stop (from the output tap) starts/stops the session. It links Link (GPL-2.0+, so
@@ -62,8 +66,58 @@ Internals of the smaller apps:
   between two of its clients at all (S-4 and Mac both on it: 0 of 100 packets either way, rejoined or not), while
   S-4 on 2.4 GHz and Mac on 5 GHz worked, hence Wireless Setup's 2.4 GHz option. The ctl's actions show
   `s4-overlay` toasts (Hotkeys, task switcher); the screen sets `LINK_QUIET=1`.
+  Start goes out just before the bar line's own clock tick, because the first `F8` after `FA` is beat 1 (before
+  0.2.0 it came one tick late, 21 ms at 120 BPM).
+  The S-4's own Play button starts it at once, wherever the session's bar is, and from beat -2, -1, 0, 1 or 2 depending
+  on its state, with or without external clock: from -2 it sounds the first hit for about 0.25 s, is silent for two
+  beats, then plays (measured on the JACK ports `clock:out_1` = position in the beat, `clock:out_2` = beat number). A
+  MIDI Start always begins at beat 0. So while the S-4 is stopped, Link Clock claims PLAY from the input service and
+  sends Start on the session's next bar line; Play again before that cancels (0.3.0). It claims only while SYNC IN and
+  Start/Stop are on (`/data/settings.json`), and if a Start gets no answer within 1.5 s it passes the press on
+  and leaves the button alone. Without the service or the hook it answers the S-4's own Start (seen on the output tap)
+  with Stop, within about 6 ms, which can be heard as a click. The S-4 sends clock only while it plays, but also single
+  ticks while stopped (after MOD + PLAY), so two close together count as playing and 1 s of silence as stopped.
+  With SYNC OUT off it sends nothing, so Link Clock reads the light of the Play button from the light controller instead
+  (`/dev/i2c-6`, chip 0x33, `PlayLight`), only while the input service says the S-4 app is in front. The light is steady
+  while stopped and fades once per beat while playing. The fade stretches with the tempo: the longest steady stretch
+  seen while playing was 0.14 s (30 and 120 BPM, also with other buttons held). Stopped means steady for 0.4 s plus a
+  tenth of a beat, or 0.13 s plus that right after a press of Play. When the tempo drops, the S-4 waits for the slower
+  clock and the light freezes mid-fade for up to a beat (1.5 s from 120 to 40 BPM), which first looked like a stop and
+  stopped the session. So it has to be steady at the level it had when last stopped, or for 3 beats more at another
+  level or after a tempo drop. That takes 0.2 s, so a press of Play alone (from the input service) stops the Link session
+  at once and the light only checks it; if the S-4 still plays 0.4 s later it is sent a Stop.
+  Phase, measured on the S-4 at 120 BPM against a second Link instance there (JACK ports, light, hub tap): with the clock
+  sent on Link's beat, the S-4's beat reaches the audio output 11.8 ms late (10.7 ms is JACK's playback latency, 2 x 256
+  frames). So Link Clock sends everything 10 ms early (`--lead`, or `lead=MS` in `link.conf`), which gives 0.0 ms on
+  average (-3.2 to +1.9). The converter's own delay isn't included. The S-4's MIDI clock output then runs 7.5 ms before
+  Link's beat, as it leaves about 2 ms after the clock comes in and doesn't wait for the audio. The Play light lags the
+  beat by about 30 ms (18 to 47), so it is only used for playing or stopped, never for timing. Without peers it
+  puts Link's bar line 30 ms later instead of waiting. The S-4 repeats a Start it receives on its output, at
+  once or beats later (two beats seen), so timing can't tell the repeat from the button: a Start counts as its own
+  only if it was stopped (its Play button sends Stop while it runs). With a time limit instead, 0.2.1 stopped and
+  restarted the S-4 every bar (0.2.2).
+  With LINK AUDIO BRIDGE's Link app installed (`apps/link`), Link Clock steps aside while that app syncs: the ctl
+  refuses when `data/link/midi.enabled` exists (its tempo sync is on), and a running `link-clock` releases the clock
+  and pauses while `/tmp/s4-link.clock-owner` is fresh.
 - **Terminal** runs `/bin/sh -l` on a pty with a VT102 emulator (`apps/terminal/src/Vt.cpp`).
 - **Hotkeys** turns hotkeys inside the S-4 app on with `/opt/launcher/hook.enabled` (set on first install).
+
+## Encoders in the S-4 app
+
+Measured on OS 2.2.0 (2026-12-30) by forcing P5 and P8 line by line through the panel mirror (`inject` pulls a line low,
+`capture` holds it high, waiting for the next panel read after each change) while reading the parameter in the app's
+memory. Same results with the transport stopped and playing.
+- The panel is read every 0.5 ms (99% within 2.7 ms, longest seen 3.3 ms).
+- One step (0.001 of FEEDBACK's and DECAY's range) per full quadrature cycle, 4 line changes, counted on one edge
+  between two line states. `Panel` counts 2 line changes as a detent, so a slow turn should need 2 detents per step.
+- The app accelerates by "heat", kept per knob and regardless of direction: each cycle adds about 6, it drains about
+  0.105 per ms, and a cycle moves max(1, heat) steps, up to about 60. This reproduces the measured totals within 2 steps
+  (24 changes at 4 ms = 72 steps, 40 at 8 ms = 133). After a burst it takes about 300 ms of rest to get back to 1.
+- So steps are exact when cycles are at least 64 ms apart (16 ms per line change; about 15 steps/s): 325 of 325 steps.
+  A cycle every 56 ms keeps the heat where it is, so a chosen gain can be held.
+- Both lines changing between two reads is ignored. One line changing (a careless block or release) costs at most one
+  step. Hiding a knob properly means keeping the app's own line state and continuing from it.
+- `inject` keeps its mask after it expires: extending `injectUntilMs` without clearing it presses the old buttons again.
 
 ## Audio Routing
 
@@ -166,6 +220,24 @@ s4-overlay status | clear
 Prompts capture the four shape buttons and the select encoder (select press = HEXAGON), dim the app behind them, and
 exit 3 if no app publishes the panel (nobody could answer). Toasts step aside for prompts and for newer toasts.
 
+## Input service
+
+`s4-input daemon` (`src/Input.cpp`, Launcher 1.5.0) lets apps watch, claim and press panel buttons without undoing each
+other; rules and protocol are in `docs/app-format.md`. The Launcher starts it (a second one exits, as the socket is
+taken), and it stays when the Launcher ends. It is the only writer of the claims and held buttons in
+`/dev/shm/s4-input` (`lib/Input.h`); the `Reader` in the program in front applies them on every panel read, inside
+`publishPanel`, and never waits for the service. Presses come back through a ring of events and a futex.
+- The service writes a heartbeat every 250 ms. After 1.5 s without it the reader drops all claims and held buttons, so
+  the panel works if the service hangs or dies. Nothing restarts it before the Launcher menu runs again; clients
+  reconnect.
+- Prompts and the task switcher still use the `capture` mask of the overlay (one owner, with a lock), which counts as
+  the step above claims. `/dev/shm/s4-overlay` is unchanged because apps built with an older `s4ui` recreate it; for the
+  same reason such an app in front ignores claims.
+- `s4-overlay inject` goes through the service. The old `inject` mask has one slot: two programs overwrite each other.
+- The program in front is named after `/proc/self/exe`: the S-4 app's process name becomes `GUI`.
+- Room for turning knobs is reserved (`Source::turns`, controls 32-40).
+- Test: `tools/test-input.cpp` runs the real service against a made-up panel in a container (33 checks).
+
 ## Hotkeys
 
 `hotkeysd` (boot service `S31hotkeys`) watches the panel mirror and runs an action when exactly a chord's buttons have
@@ -226,13 +298,24 @@ client: `src/S4MidiClient.h`):
 - Clock owner: `/tmp/s4midi-clock-owner` (a pid), re-read every 250 ms and ignored once the process is gone
   (`kill(pid, 0)`). While set, `F8 FA FB FC` are removed from real reads (whole frames left empty are dropped; a
   read that would return only clock reads again, or returns `EAGAIN` when non-blocking) and from datagrams whose
-  sender (`SO_PASSCRED`) isn't the owner.
+  sender (`SO_PASSCRED`) isn't the owner. `S4MidiClient.h` takes a lock (`.lock` beside it) first, so a second
+  program can't take a clock that is owned. Subscriptions to the output tap are also handled while the S-4 app
+  sends nothing (1.1.2): before, the queue filled up while it was stopped and a new subscriber missed the first Start. LINK AUDIO BRIDGE's own claim (`/tmp/s4-link.clock-owner`: pid and
+  monotonic µs, stale after 3 s) counts too when nobody holds ours.
 - Loading: `btmode.sh hook` links the hook while Bluetooth is set on or `data/midi-routing/hub-users` lists an
   installed app (`midi-routing-ctl hub-user add|remove ID`).
 
 Tested on the S-4 (`wip/midi-hub`): an Ableton Link peer on a Mac drove the S-4 app's clock through `link-clock`
 (24 PPQN at 100 and 140 BPM, start on the bar, stop; no clock lost); a second sender's clock was dropped while its
 notes passed; a killed owner's stale lease was ignored; the hub-user registry linked and unlinked the hook.
+
+LINK AUDIO BRIDGE 0.2.27 (another project) ships its own build of this library and points `hooks/libs4midi.so` at it
+while its tempo sync is on, checking every second. Tested with it (2026-12-29, only its `apps/link` installed): with
+our hub loaded it drives the S-4 app's clock and start/stop from Link, and Link Clock pauses; it reports "Waiting MIDI
+out" because it learns the S-4's own Start/Stop from a file its library writes, not from the output tap. With its
+library loaded, `@s4-midi-out` is missing (how `link-clock-ctl hub` tells them apart). Turning its sync off, and
+removing it, put our link back. Its Sample Browser app (a hook in `hooks/`) loads beside ours; its installer looks for
+the text `/opt/launcher/hooks/*.so` in `apps/factory/app.sh`, so keep that line.
 
 Actions (Hotkeys, task switcher): BLE MIDI on / off, reconnect, show status, into the S-4 as DIN / as USB.
 
@@ -295,7 +378,7 @@ unloaded). `msd-post` starts it again.
 | `/etc/init.d/S30s4` | Starts `launcher --boot` instead of `S4-service` (marked `LAUNCHER_INIT`). `stop` also stops the running app |
 | `/opt/launcher/bin/launcher` | The menu (C++, DRM display, SPI panel, I²C LEDs) |
 | `/opt/launcher/bin/launcher-pkg` | Package tool: `install PKG`, `remove ID [LIB...]`, `stop-current`, `list` |
-| `/opt/launcher/bin/launcher-ctl`, `s4-overlay` | App switching; toasts, prompts and button injection |
+| `/opt/launcher/bin/launcher-ctl`, `s4-overlay`, `s4-input` | App switching; toasts and prompts; the input service and its command line |
 | `/opt/launcher/bin/launcher-msd`, `/opt/launcher/msd.d/` | USB mass storage hooks; `/usr/bin/msd` is a wrapper (factory script: `/usr/bin/msd.factory`) only while an app has a hook |
 | `/opt/launcher/lib/libs4hook.so`, `/opt/launcher/hook.enabled` | The S-4 app hook, and the flag that makes the S-4 entry preload it |
 | `/opt/launcher/hooks/*.so` | More libraries the S-4 entry preloads into the S-4 app (from Launcher 1.3.0), put there by apps (MIDI Routing's `libs4midi.so`). Like `libs4hook.so`, they act only in the process named `S4` |
@@ -431,10 +514,10 @@ channel mode while it is connected.
 Unreleased work lives on `wip/*` branches and stays out of `main`'s builds until it is ready. Ideas not started yet
 are in [ROADMAP.md](ROADMAP.md).
 - `wip/midi-hub`: `libs4midi.so` as a MIDI hub for any app (output tap, clock owner, `hub-users`; MIDI Routing
-  1.1.0), instead of apps preloading their own MIDI library (s4launcher PR #2); Link Clock 0.1.0, which follows an
-  Ableton Link session with the S-4 app's clock; Wireless Setup 1.2.0 (5 GHz via the Wi-Fi region, names with
+  1.1.2), instead of apps preloading their own MIDI library (s4launcher PR #2); Link Clock 0.3.0, which follows an
+  Ableton Link session with the S-4 app's clock; Wireless Setup 1.2.1 (5 GHz via the Wi-Fi region, names with
   non-ASCII characters). Survives a reboot on the test S-4; Link Clock checked by ear (2026-12-20: the S-4 follows LinkHut's
-  tempo, starts on the bar and stops); the output tap is untested (the S-4 app sent no MIDI out). Before a release: decide whether a GPL binary (Link Clock) goes in the
+  tempo, starts on the bar and stops); the output tap works. Before a release: decide whether a GPL binary (Link Clock) goes in the
   default bundle.
 - `wip/sonobus`: SonoBus 1.7.2 (wireless audio) running on the S-4 with its own window on the screen, through a
   bundled virtual X server. It works, but setting up a connection with the panel is too awkward for now.

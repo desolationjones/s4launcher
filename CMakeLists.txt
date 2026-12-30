@@ -49,6 +49,11 @@ target_include_directories(s4hook PRIVATE lib)
 target_link_libraries(s4hook PRIVATE PkgConfig::DRM dl pthread)
 set_target_properties(s4hook PROPERTIES PREFIX "lib" OUTPUT_NAME "s4hook")
 
+# The input service: watch, claim and press front-panel buttons (lib/Input.h, lib/InputClient.h)
+add_executable(s4-input src/Input.cpp)
+target_include_directories(s4-input PRIVATE lib)
+target_link_libraries(s4-input PRIVATE pthread)
+
 # Hotkeys: the chord service and its settings screen
 add_executable(hotkeysd apps/hotkeys/src/hotkeysd.cpp apps/hotkeys/src/Hotkeys.cpp src/Packages.cpp)
 target_include_directories(hotkeysd PRIVATE lib src apps/hotkeys/src)

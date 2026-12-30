@@ -14,14 +14,14 @@ Let a USB keyboard, a gamepad or a MIDI controller stand in for the front panel'
 as well as the Launcher's apps.
 
 How it could work:
-- The hook already lets other programs press panel buttons: `s4-overlay inject` sets bits in the shared panel mirror
-  (`/dev/shm/s4-overlay`), and whichever program reads the panel (s4ui apps, or the S-4 app through `libs4hook.so`)
+- The input service already lets other programs press panel buttons (`hold`, see `docs/app-format.md`), each with its own
+  held buttons, and whichever program reads the panel (s4ui apps, or the S-4 app through `libs4hook.so`)
   applies them to its 6-byte SPI reads. A new daemon (for example `inputd`, as a boot service like `hotkeysd`) reads
   the other devices and injects through the same path. The S-4 app needs no change.
 - **Encoders:** injection only holds bits down for now. The select encoder is two quadrature bits (A, B) in the same 6
   bytes, so a turn means stepping the A/B pattern over successive reads. The mirror would get a small queue of encoder
-  steps rather than a fixed mask. Check how P1–P8 reach the app (the same SPI read or another bus) before promising
-  them.
+  steps rather than a fixed mask. P1–P8 are in the same read; turning them this way works, with exact steps up to about
+  15 per second (NOTES.md, "Encoders in the S-4 app").
 - **Keyboard and gamepad:** read `/dev/input/event*` (evdev) directly; there's no libinput or udev on the S-4. Hot-plug
   by watching `/dev/input` (mdev creates the nodes). Gamepads: buttons to shape buttons, D-pad to select, sticks or
   shoulder buttons to encoder steps.

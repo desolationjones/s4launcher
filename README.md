@@ -110,6 +110,7 @@ types directly.
   for most networks).
 - Network names with special characters, such as the apostrophe in an iPhone's "Name’s iPhone" hotspot, work.
 - **2.4 GHz only** (MOD + SQUARE on a saved network): for routers whose 5 GHz radio doesn't work well with the S-4.
+  While any saved network is set to it, the S-4 uses 2.4 GHz for all networks (the Wi-Fi chip has one setting).
   The list shows "2.4 GHz only" next to the network. One router passed no Link traffic to the S-4 on its 5 GHz radio;
   see [Link Clock](#link-clock).
 - Scanning, saving and connecting never lock up the screen: CIRCLE cancels the wait. If Wi-Fi doesn't answer for 10
@@ -259,11 +260,15 @@ The knob or TRIANGLE / SQUARE choose a setting, the knob press or HEXAGON change
 ### Features
 
 - **Link Clock:** on or off. The screen shows the session's tempo and how many Link apps are in it.
-- **S-4 Start/Stop starts Link:** when the S-4 sends Start/Stop (its MIDI clock output on), the Link session starts
-  and stops with it.
-- On the S-4, set the clock source to the MIDI input MIDI Routing uses (DIN by default). While Link Clock is on, a
-  clock arriving on the physical MIDI inputs is ignored.
+- **Play on the S-4** also waits for the session's next bar. Press Play again before the bar to cancel. Without the
+  Hotkeys app's S-4 hook you may hear a very short click when you press it.
+- **S-4 Start/Stop starts Link:** when you start or stop the S-4, the Link session starts and stops with it.
+- In the S-4's MIDI settings, turn on SYNC IN and Start/Stop. SYNC OUT can be on or off (off needs the Hotkeys app's S-4
+  hook). While Link Clock is on, a clock arriving on the physical MIDI inputs is ignored.
+- Link Clock sends the clock 10 ms early to make up for the S-4's audio delay, so its sound lands on Link's beat.
 - The first time it is turned on, open the S-4 app from the Launcher again so it can take the clock.
+- Only one app can sync the S-4 at a time. If the Link app of LINK AUDIO BRIDGE has its LINK Tempo Sync on, Link
+  Clock says so and sends nothing.
 - If no Link apps are found although both are on the same network, the router may be blocking the multicast Link
   uses to find other apps. Some routers do this only on their 5 GHz radio: limit the network to 2.4 GHz in Wireless
   Setup (MOD + SQUARE). A phone hotspot usually works too.

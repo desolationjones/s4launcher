@@ -141,13 +141,14 @@ void Panel::run() {
     auto next = steady_clock::now();
     uint8_t rx[6];
     uint64_t lastShmTry = 0;
+    s4in::Reader input;
     while (running_) {
         if (!shm_ && s4ov::nowMs() - lastShmTry > 1000) {
             lastShmTry = s4ov::nowMs();
             shm_ = s4ov::open(false);
         }
         if (readPanel(rx)) {
-            if (shm_) s4ov::publishPanel(shm_, rx);  // mirror for prompts and hotkeys; hides captured controls
+            s4ov::publishPanel(shm_, rx, input);  // mirror for prompts and hotkeys; hides captured and claimed controls
             decode(rx);
         }
         next += microseconds(1000);
