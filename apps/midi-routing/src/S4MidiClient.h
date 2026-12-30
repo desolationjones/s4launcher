@@ -14,6 +14,8 @@
 //             effect the next time the S-4 app starts.
 #pragma once
 
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <time.h>
@@ -111,12 +113,16 @@ private:
     uint8_t buf_[2048];
 };
 
-// Holds the clock for as long as the object lives (or until release()). The hub checks the owner every 250 ms;
-// a stale lease (the process is gone) is ignored.
+// Holds the clock for as long as the object lives (or until release()). acquire() fails while another program holds it
+// (a lock on kPath.lock, which the kernel drops if that program dies). The hub checks the owner every 250 ms; a stale
+// lease (the process is gone) is ignored.
 class ClockOwner {
 public:
     static constexpr const char* kPath = "/tmp/s4midi-clock-owner";
     bool acquire() {
+        if (held_) return true;
+        if (lock_ < 0) lock_ = ::open((std::string(kPath) + ".lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        if (lock_ < 0 || flock(lock_, LOCK_EX | LOCK_NB) != 0) return false;
         const std::string tmp = std::string(kPath) + ".tmp";
         FILE* f = std::fopen(tmp.c_str(), "w");
         if (!f) return false;
@@ -133,12 +139,18 @@ public:
             std::fclose(f);
             if (ours) std::remove(kPath);
         }
+        flock(lock_, LOCK_UN);
         held_ = false;
     }
-    ~ClockOwner() { release(); }
+    bool held() const { return held_; }
+    ~ClockOwner() {
+        release();
+        if (lock_ >= 0) ::close(lock_);
+    }
 
 private:
     bool held_ = false;
+    int lock_ = -1;
 };
 
 }  // namespace s4midi

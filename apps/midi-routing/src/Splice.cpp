@@ -193,6 +193,18 @@ void refreshTarget() {  // which card carries the messages (usb: f_midi gadget, 
 // ---- clock owner ------------------------------------------------------------------------------------------
 std::atomic<int> clockOwner{0};  // pid, 0 = nobody
 std::atomic<uint64_t> ownerChecked{0};
+// LINK AUDIO BRIDGE (another project's Launcher app) sends its clock to the same socket, but claims it in a file of
+// its own: "pid microseconds", CLOCK_MONOTONIC, rewritten while it owns the clock and stale after 3 s.
+int linkOwner() {
+    int pid = 0;
+    unsigned long long stamp = 0;
+    if (FILE* f = std::fopen("/tmp/s4-link.clock-owner", "r")) {
+        if (std::fscanf(f, "%d %llu", &pid, &stamp) != 2) pid = 0;
+        std::fclose(f);
+    }
+    const uint64_t now = nowMs();
+    return pid > 0 && stamp / 1000 <= now && now - stamp / 1000 <= 3000 ? pid : 0;
+}
 int currentOwner() {  // re-read at most every 250 ms; cheap enough for the read path
     const uint64_t t = nowMs();
     if (t - ownerChecked.load(std::memory_order_relaxed) < 250) return clockOwner.load(std::memory_order_relaxed);
@@ -203,6 +215,7 @@ int currentOwner() {  // re-read at most every 250 ms; cheap enough for the read
         std::fclose(f);
     }
     if (pid > 0 && kill(pid, 0) != 0 && errno == ESRCH) pid = 0;  // a stale lease
+    if (pid <= 0) pid = linkOwner();
     const int was = clockOwner.exchange(pid);
     if (was != pid) logf("s4midi: clock owner %d (was %d)", pid, was);
     return pid;
@@ -327,6 +340,16 @@ void tap(int fd, const void* data, size_t n, uint64_t ns) {
         ++i;
     }
     ++cTapped;
+}
+// The S-4 app writes nothing while it is stopped. Without this, renewals would fill the socket's queue meanwhile, a new
+// subscriber couldn't get in, and it would miss the first Start. Called from the MIDI input loop; never waits.
+void idleTap() {
+    std::unique_lock<std::mutex> lk(tapM, std::try_to_lock);
+    if (!lk) return;
+    const uint64_t t = nowMs();
+    if (t - tapServiced < 200) return;
+    tapServiced = t;
+    serviceTap(t);
 }
 void trackOut(int fd, const char* path) {
     std::lock_guard<std::mutex> lk(tapM);
@@ -634,10 +657,13 @@ ssize_t readInner(int fd, void* buf, size_t count) {
     if (!(fcntl(fd, F_GETFL) & O_NONBLOCK) && sock >= 0) {
         for (;;) {
             pollfd pf[2] = {{fd, POLLIN, 0}, {sock, POLLIN, 0}};
-            if (realPoll(pf, 2, -1) < 0) {
+            const int ready = realPoll(pf, 2, 500);
+            if (ready < 0) {
                 if (errno == EINTR) return -1;  // keep the read's EINTR behaviour
                 break;
             }
+            idleTap();
+            if (ready == 0) continue;
             if (pf[0].revents) break;  // real data (or an error): read it below
             std::lock_guard<std::mutex> lk(m);
             drain();
