@@ -321,9 +321,10 @@ void WifiApp::toggleBand() {
         return Apply([this, s, to24, ok, out, r] {
             applyScan(r);
             if (!ok) return message("Could not change " + s, {out}, kRed);
-            if (to24) message(s + ": 2.4 GHz only", {"The S-4 uses only this network's 2.4 GHz radio, for routers whose",
-                                                     "5 GHz radio doesn't work well with it. MOD + SQUARE undoes it."});
-            else message(s + ": any band", {"The S-4 uses this network's 2.4 GHz or 5 GHz radio, whichever is better."});
+            if (to24) message(s + ": 2.4 GHz only", {"For routers whose 5 GHz radio doesn't work well with the S-4.",
+                                                     "While this is set, the S-4 uses 2.4 GHz for every network.",
+                                                     "MOD + SQUARE undoes it."});
+            else message(s + ": any band", {"The S-4 may use this network's 2.4 GHz or 5 GHz radio."});
         });
     });
 }

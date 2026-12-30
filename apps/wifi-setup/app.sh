@@ -2,7 +2,7 @@
 # === LAUNCHER APP ===
 # id: wifi-setup
 # name: Wireless Setup
-# version: 1.2.0
+# version: 1.2.1
 # description: Join a Wi-Fi network with the on-screen keyboard or a USB keyboard.
 # exec: ./wifi-setup
 # mode: foreground
