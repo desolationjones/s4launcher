@@ -2,7 +2,7 @@
 # === LAUNCHER APP ===
 # id: midi-routing
 # name: MIDI Routing
-# version: 1.1.2
+# version: 1.1.3
 # description: Bluetooth (BLE) MIDI devices such as the OP-1 Field, played into the S-4 app through its DIN or USB input.
 # exec: ./midi-routing
 # mode: foreground

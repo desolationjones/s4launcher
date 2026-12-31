@@ -16,6 +16,7 @@
 using namespace s4in;
 static std::atomic<uint64_t> gPanel{0}, gSeen{0}, gMirror{0}, gCapture{0}, gPresses{0};
 static std::atomic<bool> gRun{true};
+static std::atomic<int> gKnob[kTurns], gKnobSeen[kTurns], gKnobMirror[kTurns], gTaken[kTurns], gJumps{0}, gFast{-1};  // positions; line changes in all
 static int gFail = 0;
 static uint64_t C(const char* n) {
     for (int c = 0; c < kControls; ++c)
@@ -34,13 +35,33 @@ static void reader() {  // the program in front
         uint8_t rx[6], cap[8]{};
         std::memset(rx, 0xFF, 6);
         press(rx, gPanel);
+        for (int k = 0; k < kTurns; ++k) s4enc::setPosition(rx, k, (gKnob[k] + s4enc::kRest) & 3);
         const uint64_t k = gCapture;
         for (int c = 0; c < kControls; ++c)
             if (k >> c & 1) cap[kPos[c].byte] |= uint8_t(1u << kPos[c].bit);
         r.merge(rx);
         gMirror = decode(rx);
+        static int mir[kTurns], app[kTurns];
+        static bool init = false;
+        auto follow = [&](int* was, std::atomic<int>* sum, bool count) {
+            for (int k = 0; k < kTurns; ++k) {
+                const int p = s4enc::position(rx, k), d = init ? s4enc::moved(was[k], p) : 0;
+                if (count && d == 2) ++gJumps;
+                sum[k] += d;
+                was[k] = p;
+            }
+        };
+        follow(mir, gKnobMirror, false);
         r.filter(rx, cap);
         for (int i = 0; i < 6; ++i) rx[i] |= cap[i];
+        follow(app, gKnobSeen, true);
+        init = true;
+        for (int k = 0; k < kTurns; ++k) {
+            bool fast;
+            const int q = r.take(k, &fast);
+            gTaken[k] += q;
+            if (q) gFast = fast;
+        }
         const uint64_t now = decode(rx);
         if (now & ~prev) ++gPresses;
         prev = now;
@@ -155,13 +176,114 @@ int main(int, char** argv) {
         gPanel = 0, ms(40);
         check("... then the button is the app's again", tap(play) == play);
     }
+    {   // turning
+        const int P1 = 0, P2 = 1, SEL = s4enc::kSelect;
+        auto turn = [](int k, int changes) {
+            for (int i = 0; i < std::abs(changes); ++i) gKnob[k] += changes > 0 ? 1 : -1, ms(3);
+            ms(40);
+        };
+        auto sum = [](const std::vector<std::string>& v, const std::string& start, const std::string& with) {
+            double t = 0;
+            for (auto& l : v)
+                if (l.rfind(start, 0) == 0 && l.find(with) != std::string::npos) t += std::atof(l.c_str() + start.size());
+            return t;
+        };
+        int s0 = 0;
+        auto seen = [&](int k) { const int d = gKnobSeen[k] - s0; s0 = gKnobSeen[k]; return d; };
+        s4input::Client a("A"), b("B"), w("w");
+        a.connect(), b.connect(), w.connect(), w.send("watch"), drain(w);
+        s0 = gKnobSeen[P1];
+        turn(P1, 6);
+        auto v = drain(w);
+        check("a turn reaches the app and the watcher", seen(P1) == 6 && sum(v, "turn P1 ", "to=front from=panel") == 1.5);
+        a.send("claim 1 TURN_P1"), drain(a);
+        turn(P1, 7);
+        check("claimed: the app sees nothing, the claimer all of it", seen(P1) == 0 && sum(drain(a), "turn P1 ", "claim=1 from=panel") == 1.75);
+        check("Hotkeys' mirror still turns", gKnobMirror[P1] == gKnob[P1]);
+        b.send("claim 1 TURN_P1+TURN_P2");
+        check("a second claim is refused", has(drain(b), "busy 1 TURN_P1 A"));
+        gPanel = mod, ms(30);
+        turn(P1, 3);
+        check("with MOD held it isn't this claim's", seen(P1) == 3 && sum(drain(a), "turn P1 ", "") == 0);
+        gPanel = 0, ms(40);
+        b.send("claim 1 TURN_P1 with=MOD"), drain(b);
+        gPanel = mod, ms(30);
+        turn(P1, -5);
+        check("MOD and turning can be claimed", seen(P1) == 0 && sum(drain(b), "turn P1 ", "claim=1") == -1.25);
+        gPanel = 0, ms(40);
+        b.send("claim 2 PLAY with=TURN_P1"), b.send("hold TURN_P1");
+        v = drain(b);
+        check("turning can't be held or a modifier", has(v, "error 2") && has(v, "error hold"));
+        turn(P1, 2);
+        a.send("release 1"), drain(a);
+        check("released: the lines stay where they were", seen(P1) == 0);
+        turn(P1, 5);
+        check("... and go on from there", seen(P1) == 5 && gJumps == 0);
+
+        s0 = gKnobSeen[SEL];
+        turn(SEL, 12);
+        check("clicks of the select knob reach the app", seen(SEL) == 12);
+        a.send("claim 2 TURN_SELECT"), drain(a), drain(w);
+        turn(SEL, -8);
+        v = drain(a);
+        check("claimed clicks", seen(SEL) == 0 && sum(v, "turn SELECT ", "claim=2") == -2);
+        gKnob[SEL]++, ms(10), gKnob[SEL]++, ms(10);
+        a.send("release 2"), ms(40);
+        gKnob[SEL]++, ms(10), gKnob[SEL]++, ms(40);
+        check("released in the middle of a click: the app gets none of it", seen(SEL) == 0);
+        turn(SEL, 4);
+        check("... and the next one whole", seen(SEL) == 4 && gJumps == 0);
+        const uint64_t select = C("SELECT");
+        a.send("claim 2 TURN_SELECT"), drain(a), drain(w);
+        gCapture = select, ms(30);
+        const int m0 = gKnobMirror[SEL];
+        turn(SEL, 4);
+        check("a prompt's clicks aren't the claimer's", drain(a).empty() && sum(drain(w), "turn SELECT ", "to=prompt") == 1);
+        gKnob[SEL] += 0;
+        b.send("turn SELECT -3"), ms(300);
+        check("clicks sent to a prompt turn the mirror", gKnobMirror[SEL] - m0 == 4 - 12 && gTaken[SEL] == 0);
+        check("... and nothing else", drain(a).empty() && sum(drain(w), "turn SELECT ", "to=prompt from=B") == -3);
+        b.send("turn SELECT 5"), ms(70);
+        gCapture = 0, ms(300);
+        check("prompt closed: the rest is dropped", seen(SEL) == 0 && gTaken[SEL] == 0);
+        drain(a), drain(w), drain(b);
+
+        b.send("turn SELECT 2");
+        check("a sent turn goes to the claimer", sum(drain(a), "turn SELECT ", "claim=2 from=B") == 2 && gTaken[SEL] == 0);
+        a.send("turn SELECT 3"), drain(a);
+        check("an app's own turn goes to the app in front", gTaken[SEL] == 12);
+        b.send("turn SELECT -1 below"), drain(b);
+        check("so does 'below'", gTaken[SEL] == 8 && drain(a).empty());
+        b.send("turn P2 +2.5"), b.send("turn TURN_P2 -2.5"), b.send("turn P2 1"), drain(b);
+        check("turns add up, also back to nothing", gTaken[P2] == 4);
+        check("one at a time unless asked", gFast == 0);
+        b.send("turn P2 1 below fast"), drain(b);
+        check("fast", gFast == 1 && gTaken[P2] == 8);
+        b.send("turn P2 -1 below"), drain(b);
+        check("fast is per turn", gFast == 0 && gTaken[P2] == 4);
+        for (const char* bad : {"turn P9 1", "turn P1 0", "turn P1 501", "turn P1 0.1", "turn SELECT 0.5", "turn P1 x", "turn P1 1 often", "turn"}) {
+            b.send(bad);
+            check(bad, has(drain(b), "error turn"));
+        }
+        {
+            s4input::Client c("quick");
+            c.connect(), c.send("turn P2 10"), c.close(), ms(60);
+            check("a client that leaves at once: its turn still counts", gTaken[P2] == 44);
+        }
+        ms(600);
+        check("... once", gTaken[P2] == 44);
+        a.close(), ms(40);
+        turn(SEL, 4);
+        check("claimer gone: the app gets the knob back", seen(SEL) == 4 && gJumps == 0);
+    }
     {
         s4input::Client w("w");
         w.connect(), w.send("watch"), drain(w);
         tap(copy);
         check("watch reports where a press went", has(drain(w), "down COPY to=front from=panel"));
         s4input::Client a("A");
-        a.connect(), a.send("claim 1 PLAY any"), a.send("hold COPY"), ms(40);
+        a.connect(), a.send("claim 1 PLAY any"), a.send("claim 2 TURN_P1 any"), a.send("turn P1 5"), a.send("hold COPY"), ms(40);
+        const int t0 = gTaken[0];
         check("before the service dies", gSeen == copy && tap(play) == copy);
         kill(d, SIGSTOP), ms(int(kStaleMs) + 100);
         check("service hangs: held buttons let go, claims off", gSeen == 0 && tap(play) == play);
@@ -177,6 +299,7 @@ int main(int, char** argv) {
         check("the client notices and can connect again", a.fd() < 0 && a.connect(&fresh) && fresh);
         a.send("claim 1 PLAY"), drain(a);
         check("claims work with the new service", tap(play) == 0);
+        check("an old turn isn't made again", gTaken[0] == t0);
         a.close(), ms(40);
     }
     gRun = false, t.join();

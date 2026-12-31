@@ -2,7 +2,7 @@
 # === LAUNCHER APP ===
 # id: hotkeys
 # name: Hotkeys and Encoders
-# version: 1.3.0
+# version: 1.3.1
 # description: Button chords for apps and actions, and encoder curves for the S-4 app.
 # exec: ./hotkeys
 # mode: foreground

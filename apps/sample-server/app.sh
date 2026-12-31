@@ -2,7 +2,7 @@
 # === LAUNCHER APP ===
 # id: sample-server
 # name: Sample Server
-# version: 1.0.2
+# version: 1.0.3
 # description: Wireless file sharing: open the S-4's samples and projects from a computer on the same network.
 # exec: ./sample-server
 # mode: foreground

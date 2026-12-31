@@ -2,7 +2,7 @@
 # === LAUNCHER APP ===
 # id: terminal
 # name: Terminal
-# version: 1.0.0
+# version: 1.0.1
 # description: A root shell on the S-4's screen. Needs a USB keyboard; hold CIRCLE to quit.
 # exec: ./terminal
 # mode: foreground

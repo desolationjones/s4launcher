@@ -152,7 +152,7 @@ have to cool down first.
   next to the tempo, or the symbol of MIX (`lib/S4Screen.h`: looked at every 80 ms, under 1% of a core). The
   button lights can't tell: a page's light stays on in its file browser. Not checked: the page symbols with SYNC IN on.
 - `tools/test-feel.cpp` checks the curves against a model of the app. Only the S-4 app is affected, not s4ui apps. Parameters
-  that don't speed up in the app (lists, if there are any) would move less than intended on fast turns; not looked at.
+  that pick from a list (SCALE) don't speed up in the app, so with a curve they move less than intended on fast turns.
 
 ## Audio Routing
 
@@ -270,8 +270,22 @@ taken), and it stays when the Launcher ends. It is the only writer of the claims
   same reason such an app in front ignores claims.
 - `s4-overlay inject` goes through the service. The old `inject` mask has one slot: two programs overwrite each other.
 - The program in front is named after `/proc/self/exe`: the S-4 app's process name becomes `GUI`.
-- Room for turning knobs is reserved (`Source::turns`, controls 32-40).
-- Test: `tools/test-input.cpp` runs the real service against a made-up panel in a container (33 checks).
+- **Turning** (1.5.3): turns are counted in line changes, 4 to a step (`lib/Encoders.h`). `Reader::turns()` decides per
+  line change (P1..P8) or click (select knob) who gets it. A claimed knob's lines stand still for the app in front and go on
+  from there later: P1..P8 rest in any state, so jumping back to the real one could count as a step. Sources carry running
+  totals; the reader takes the difference from the last table, and a client that has gone stays in the table for 0.2 s.
+- Sent turns aren't made from panel lines in the reader. s4ui apps get turn events. The S-4 app's hook hands them to
+  `libs4knobs.so` (`s4knobs_turn`), which makes them with its heat model but past the curves (without it, the hook does so
+  itself). By default one count at a time, each when the heat is gone. In jumps (`fast`), SCALE fell short: +4 gave
+  DORIAN, 4 single steps LYDIAN. So parameters that pick from a list move one item per count, like menus. Measured on
+  the S-4 (jumps): 100 steps of a track level at once and one by one gave the same -4.042 dB, and back 0 dB; tempo 25 up
+  gave 120 to 145 and back; 4 clicks in the CONFIG menu moved 4 items.
+- The S-4 app's heat drains up to 0.5% differently from the model. That added up over long sent turns (30 down and 30 up left
+  a track level at -0.568 dB), so the heat has to be gone for certain now and then (`cold` in `lib/Feel.h`). Since then:
+  30, 100 and 200 down and up gave 0.000 dB. In the model, 0.15% of long `fast` turns still end up a step off.
+- For a prompt or the task switcher, which read the panel mirror, the reader turns the select knob's lines there.
+- Apps built with an older `s4ui` ignore claims on turning, and turns sent to them.
+- Test: `tools/test-input.cpp` runs the real service against a made-up panel in a container (it prints each check).
 
 ## Hotkeys
 

@@ -2,7 +2,8 @@
 //
 // Loaded with LD_PRELOAD into S4-service, whose child /usr/bin/S4 inherits it. It does nothing in any other process.
 // In S4 it wraps ioctl():
-//  - SPI reads (SPI_IOC_MESSAGE): publish the 6 panel bytes, apply injected presses, hide captured buttons;
+//  - SPI reads (SPI_IOC_MESSAGE): publish the 6 panel bytes, apply injected presses, hide captured buttons and
+//    claimed controls, turn the knobs for apps (Input.h);
 //  - the first DRM page flip: remember the display fd and CRTC and start the overlay plane thread.
 // No factory file is changed; without LD_PRELOAD the S-4 app runs exactly as shipped.
 #include <dlfcn.h>
@@ -14,6 +15,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "Feel.h"
 #include "Overlay.h"
 
 extern "C" char* program_invocation_short_name;
@@ -60,7 +62,19 @@ extern "C" int ioctl(int fd, unsigned long request, ...) {
                 shm = s4ov::open(false);
             }
             static s4in::Reader* input = new s4in::Reader;  // never destroyed: this thread may outlive main()
-            s4ov::publishPanel(shm, reinterpret_cast<uint8_t*>(uintptr_t(t->rx_buf)), *input);
+            auto* rx = reinterpret_cast<uint8_t*>(uintptr_t(t->rx_buf));
+            s4ov::publishPanel(shm, rx, *input);
+            // Turns sent by apps: libs4knobs.so makes them if it is loaded, as its curves would change them otherwise
+            static const auto turn = reinterpret_cast<void (*)(int, int, int)>(dlsym(RTLD_DEFAULT, "s4knobs_turn"));
+            static s4feel::Knobs* own = turn ? nullptr : new s4feel::Knobs;
+            for (int k = 0; k < s4enc::kKnobs; ++k)
+                if (bool fast; const int q = input->take(k, &fast)) turn ? turn(k, q, fast) : own->send(k, q, fast);
+            if (own) {
+                static const s4feel::Config plain;  // no curves
+                timespec now;
+                clock_gettime(CLOCK_MONOTONIC, &now);
+                own->apply(rx, uint64_t(now.tv_sec) * 1000000 + uint64_t(now.tv_nsec) / 1000, plain, false);
+            }
         }
         return r;
     }

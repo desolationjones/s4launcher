@@ -150,6 +150,12 @@ void Panel::run() {
         if (readPanel(rx)) {
             s4ov::publishPanel(shm_, rx, input);  // mirror for prompts and hotkeys; hides captured and claimed controls
             decode(rx);
+            for (int k = 0; k < s4enc::kKnobs; ++k) {  // turns sent by apps
+                sentAcc_[k] += input.take(k);
+                const int per = k == s4enc::kSelect ? 4 : transitionsPerDetent;
+                for (; sentAcc_[k] >= per; sentAcc_[k] -= per) push({InputEvent::Turn, uint8_t(k), +1});
+                for (; sentAcc_[k] <= -per; sentAcc_[k] += per) push({InputEvent::Turn, uint8_t(k), -1});
+            }
         }
         next += microseconds(1000);
         std::this_thread::sleep_until(next);

@@ -2,7 +2,7 @@
 # === LAUNCHER APP ===
 # id: audio-routing
 # name: Audio Routing
-# version: 1.2.3
+# version: 1.2.4
 # description: Choose which S-4 signals go to which USB audio channels; optional USB audio click fix.
 # exec: ./audio-routing
 # mode: foreground

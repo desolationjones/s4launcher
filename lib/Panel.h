@@ -69,6 +69,7 @@ private:
     uint8_t knobCount_[9]{};
     uint8_t encState_[8]{};
     int8_t encAcc_[8]{};
+    int sentAcc_[9]{};
     int8_t selPhase_ = 0;  // select encoder: 0 idle, +1 / -1 detent in progress, 2 unknown
     bool knobDown_[9]{};
 

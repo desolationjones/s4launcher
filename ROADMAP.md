@@ -18,7 +18,8 @@ How it could work:
   held buttons, and whichever program reads the panel (s4ui apps, or the S-4 app through `libs4hook.so`)
   applies them to its 6-byte SPI reads. A new daemon (for example `inputd`, as a boot service like `hotkeysd`) reads
   the other devices and injects through the same path. The S-4 app needs no change.
-- **Encoders:** injection only holds bits down for now. The select encoder is two quadrature bits (A, B) in the same 6
+- **Encoders:** built in Launcher 1.5.3 (`turn`, see `docs/app-format.md`). The original plan: injection only held bits down.
+  The select encoder is two quadrature bits (A, B) in the same 6
   bytes, so a turn means stepping the A/B pattern over successive reads. The mirror would get a small queue of encoder
   steps rather than a fixed mask. P1–P8 are in the same read; turning them this way works, with exact steps up to about
   15 per second (NOTES.md, "Encoders in the S-4 app").

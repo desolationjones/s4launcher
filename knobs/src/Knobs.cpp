@@ -77,6 +77,12 @@ bool mine() {
 
 }  // namespace
 
+// For libs4hook.so: turns sent by apps through the input service, in line changes. Called on the panel thread, inside
+// the ioctl() below (this library comes first).
+extern "C" __attribute__((visibility("default"))) void s4knobs_turn(int knob, int changes, int fast) {
+    state().knobs.send(knob, changes, fast != 0);
+}
+
 extern "C" __attribute__((visibility("default"))) int ioctl(int fd, unsigned long request, ...) {
     static const IoctlFn real = reinterpret_cast<IoctlFn>(dlsym(RTLD_NEXT, "ioctl"));
     va_list ap;

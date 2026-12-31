@@ -4,7 +4,8 @@
 //   s4-input status                             who is in front, claims and held buttons
 //   s4-input press BUTTON[+BUTTON...] [MS] [below]   press buttons for MS (default 300)
 //   s4-input watch                              print every press until Ctrl-C
-//   s4-input claim BUTTON[+...] [any|with=BUTTON[+...]] [front=NAME]   hold a claim and print its presses (testing)
+//   s4-input turn KNOB AMOUNT [below] [fast]    turn SELECT or P1..P8: 1 = one click, or one step in the S-4 app
+//   s4-input claim CONTROL[+...] [any|with=BUTTON[+...]] [front=NAME]   hold a claim and print what it gets (testing)
 //
 // Protocol (docs/app-format.md): text lines over the abstract SOCK_SEQPACKET socket @s4-input. Closing the connection
 // drops everything the client claimed or held.
@@ -12,6 +13,7 @@
 #include <signal.h>
 #include <sys/eventfd.h>
 
+#include <cmath>
 #include <map>
 #include <memory>
 #include <sstream>
@@ -35,6 +37,9 @@ bool parseControls(const std::string& s, uint64_t& m, std::string& bad) {
     for (std::string n; std::getline(ss, n, '+');) {
         int c = 0;
         while (c < kControls && n != kNames[c]) ++c;
+        if (c == kControls && n.rfind("TURN_", 0) == 0)
+            for (int k = 0; k < kTurns; ++k)
+                if (n.substr(5) == kTurnNames[k]) c = kTurn0 + k;
         if (c == kControls) {
             bad = n;
             return false;
@@ -47,8 +52,11 @@ std::string controlNames(uint64_t m) {
     std::string s;
     for (int c = 0; c < kControls; ++c)
         if (m >> c & 1) s += (s.empty() ? "" : "+") + std::string(kNames[c]);
+    for (int k = 0; k < kTurns; ++k)
+        if (m >> (kTurn0 + k) & 1) s += (s.empty() ? "TURN_" : "+TURN_") + std::string(kTurnNames[k]);
     return s.empty() ? "-" : s;
 }
+constexpr uint64_t kPresses = (1ull << kControls) - 1;
 
 struct ClientClaim {
     int number;
@@ -132,10 +140,15 @@ public:
                     ++i;
                     continue;
                 }
+                for (Source s : {conns_[i]->top, conns_[i]->below}) {
+                    s.held = 0;
+                    if (s.turned) retired_.push_back({s, nowMs() + 200});
+                }
                 ::close(conns_[i]->fd);
                 conns_.erase(conns_.begin() + long(i));
                 gone = true;
             }
+            if (std::erase_if(retired_, [](const Retired& r) { return nowMs() >= r.until; })) gone = true;
             if (gone) publish();
         }
         conns_.clear();
@@ -149,6 +162,10 @@ private:
         // a client that doesn't read is dropped, or its claims would swallow presses
         if (send(c.fd, s.data(), s.size(), MSG_DONTWAIT | MSG_NOSIGNAL) < 0) c.dead = true;
     }
+    struct Retired {  // turns of a client that has gone, until the program in front has surely read them
+        Source s;
+        uint64_t until;
+    };
     void publish() {
         Table t{};
         size_t n = 0, m = 0;
@@ -156,8 +173,10 @@ private:
             if (c->dead) continue;
             for (auto& k : c->claims) t.claims[n++] = k.c;
             for (const Source* s : {&c->top, &c->below})
-                if (s->held && m < kMaxSources) t.sources[m++] = *s;
+                if ((s->held || s->turned) && m < kMaxSources) t.sources[m++] = *s;
         }
+        for (const Retired& r : retired_)
+            if (m < kMaxSources) t.sources[m++] = r.s;
         const uint32_t s = ld(h_->tableSeq) | 1u;
         st(h_->tableSeq, s);
         std::atomic_thread_fence(std::memory_order_seq_cst);
@@ -175,8 +194,12 @@ private:
         if (now - seen_ > kEvents) seen_ = now - kEvents;
         for (; seen_ != now; ++seen_) {
             const Event e = h_->ev[seen_ % kEvents];
-            if (e.control >= kControls) continue;
-            const std::string what = std::string(e.down ? "down " : "up ") + kNames[e.control];
+            const bool turn = e.control >= kTurn0 && e.control < kTurn0 + kTurns;
+            if (e.control >= kControls && !turn) continue;
+            char amount[24] = "";
+            if (turn) std::snprintf(amount, sizeof amount, " %+g", e.turned / 4.0);
+            const std::string what = turn ? std::string("turn ") + kTurnNames[e.control - kTurn0] + amount
+                                          : std::string(e.down ? "down " : "up ") + kNames[e.control];
             const std::string rest = " from=" + sourceName(e.source) + " ms=" + std::to_string(e.ms);
             std::string to = e.claim == kPrompt ? "prompt" : "front";
             for (auto& c : conns_)
@@ -208,7 +231,7 @@ private:
         while (in >> w) {
             if (w == "any") k.any = 1;
             else if (w.rfind("with=", 0) == 0) {
-                if (!parseControls(w.substr(5), k.with, bad)) return "error " + n + " unknown control " + bad;
+                if (!parseControls(w.substr(5), k.with, bad) || (k.with & ~kPresses)) return "error " + n + " unknown control " + bad;
             } else if (w.rfind("front=", 0) == 0) std::snprintf(k.front, sizeof k.front, "%s", w.c_str() + 6);
             else return "error " + n + " unknown option " + w;
         }
@@ -264,7 +287,7 @@ private:
                 std::string opt;
                 in >> w >> opt;
                 uint64_t m = 0;
-                if (w != "-" && !parseControls(w, m, bad)) {
+                if (w != "-" && (!parseControls(w, m, bad) || (m & ~kPresses))) {
                     say(c, "error hold unknown control " + bad);
                     continue;
                 }
@@ -275,6 +298,36 @@ private:
                 s.held = m;
                 publish();
                 say(c, "ok hold");
+            } else if (cmd == "turn") {  // turn KNOB AMOUNT [below] [fast]
+                std::string opt;
+                double amount = 0;
+                bool below = false, fast = false;
+                in >> w >> amount;
+                bool known = true;
+                while (in >> opt) {
+                    if (opt == "below") below = true;
+                    else if (opt == "fast") fast = true;
+                    else known = false;
+                }
+                int k = 0;
+                while (k < kTurns && w != kTurnNames[k] && w != std::string("TURN_") + kTurnNames[k]) ++k;
+                const double q = amount * 4;
+                if (k == kTurns) {
+                    say(c, "error turn unknown knob " + w);
+                } else if (!known) {
+                    say(c, "error turn unknown option");
+                } else if (!(std::fabs(amount) <= 500) || q != std::floor(q) || q == 0 || (k == s4enc::kSelect && amount != std::floor(amount))) {
+                    say(c, "error turn amount: up to 500, in steps of 0.25 (SELECT: whole clicks)");
+                } else {
+                    Source& s = below ? c.below : c.top;
+                    if (!s.id) s.id = nextId();
+                    s.client = c.id;
+                    s.below = below;
+                    s.turned = kTurned | (s.turned & ~(1u << k)) | uint32_t(fast) << k;
+                    s.turns[k] = int32_t(uint32_t(s.turns[k]) + uint32_t(int32_t(q)));
+                    publish();
+                    say(c, "ok turn");
+                }
             } else if (cmd == "status") {
                 say(c, "front " + frontName());
                 for (auto& o : conns_) {
@@ -296,6 +349,7 @@ private:
     }
     Header* h_ = nullptr;
     std::vector<std::unique_ptr<Conn>> conns_;
+    std::vector<Retired> retired_;
     uint32_t nextId_ = 1, seen_ = 0;
     std::string front_ = "none";
 };
@@ -354,8 +408,9 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "cannot write %s (install Hotkeys and Encoders first)\n", s4feel::kConfPath);
         return 1;
     }
-    if (cmd != "status" && cmd != "press" && cmd != "watch" && cmd != "claim") {
-        std::fprintf(stderr, "usage: s4-input status | press BUTTON[+BUTTON...] [MS] [below] | watch | claim BUTTON[+...] [any|with=...] [front=NAME] | feel [NAME] | daemon\n");
+    if (cmd != "status" && cmd != "press" && cmd != "watch" && cmd != "claim" && cmd != "turn") {
+        std::fprintf(stderr, "usage: s4-input status | press BUTTON[+BUTTON...] [MS] [below] | turn KNOB AMOUNT [below] [fast] | watch | claim CONTROL[+...] [any|with=...] [front=NAME] | feel ... | daemon\n"
+                             "  KNOB: SELECT, P1..P8   CONTROL: a button, or TURN_SELECT, TURN_P1..TURN_P8\n");
         return 2;
     }
     s4input::Client c("s4-input " + cmd);
@@ -393,6 +448,17 @@ int main(int argc, char** argv) {
         lines(c, 200, [](const std::string& l) { return l == "ok hold"; });
         usleep(30000);
         return 0;
+    }
+    if (cmd == "turn") {
+        if (argc < 4) return 2;
+        c.send("turn " + std::string(argv[2]) + " " + argv[3] + (argc > 4 ? std::string(" ") + argv[4] : "") + (argc > 5 ? std::string(" ") + argv[5] : ""));
+        bool ok = false;
+        lines(c, 1000, [&](const std::string& l) {
+            ok = l == "ok turn";
+            if (l.rfind("error", 0) == 0) std::fprintf(stderr, "%s\n", l.c_str());
+            return ok || l.rfind("error", 0) == 0;
+        });
+        return ok ? 0 : 1;
     }
     std::string req = cmd == "watch" ? "watch" : "claim 1";
     for (int i = 2; i < argc; ++i) req += std::string(" ") + argv[i];

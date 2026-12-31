@@ -61,6 +61,41 @@ Result run(const Shape* shape, const std::vector<Move>& moves, int edge, float s
     return {own.total, felt.total, own.missed + felt.missed, wanted, changed > end ? double(changed - end) / 1000 : 0};
 }
 
+// Turns sent by an app: what the S-4 app makes of them, after some real turns
+struct SendResult { int total, before, biggest; double ms; };
+SendResult runSend(const Shape* shape, double v, const std::vector<int>& sends, int gapMs, int edge, float scale, unsigned seed, int start, bool fast, bool list) {
+    std::mt19937 g(seed);
+    std::uniform_int_distribution<int> gap(450, 700), late(0, 60);
+    Knob k;
+    App app;
+    app.edge = edge, app.pos = start, app.scale = scale;
+    double finger = 0.5;
+    uint64_t us = 1000000, changed = 0;
+    app.last = us;
+    int counts = 0;
+    auto tick = [&](double speed) {
+        const int dt = late(g) ? gap(g) : 2500;  // now and then a late read, as measured
+        us += unsigned(dt);
+        finger += speed * 4 * dt / 1e6;
+        const int before = app.total;
+        app.read(k.step((int(std::floor(finger)) + start) & 3, us, shape), us);
+        if (app.total != before) changed = us, counts += app.total > before ? 1 : -1;
+    };
+    auto until = [&](uint64_t end, double speed) { while (us < end) tick(speed); };
+    if (v != 0) until(us + 300000, v);
+    until(us + 5000, 0);
+    if (shape) until(us + 900000, 0);  // what the curve still owes
+    const int before = list ? counts : app.total;
+    const uint64_t t0 = us;
+    app.biggest = 0;
+    for (int n : sends) {
+        k.send(float(n), fast);
+        until(us + uint64_t(gapMs) * 1000, 0);
+    }
+    until(us + (fast ? 4000000 : 7000000), 0);
+    return {(list ? counts : app.total) - before, before, app.biggest, double(changed - t0) / 1000};
+}
+
 int main() {
     int bad = 0, n = 0;
     auto check = [&](bool ok, const char* what) { ++n; if (!ok) ++bad, std::printf("FAILED: %s\n", what); };
@@ -106,6 +141,30 @@ int main() {
                         check(std::abs(x.felt - y.felt) <= 10, "a 0.5% error in the model stays small");
                     }
                 }
+    std::puts("sent turns: steps wanted, made (ms)");
+    for (int n : {1, 3, 7, 8, 20, 100, 500}) {
+        const SendResult r = runSend(nullptr, 0, {n}, 0, 2, 1, 1, 1, true, false);
+        std::printf("%5d %5d (%.0f)\n", n, r.total, r.ms);
+    }
+    const Shape curve{0.7f, 16, 8, 30, 40};
+    for (int edge = 0; edge < 4; ++edge)
+        for (int start = 0; start < 4; ++start)
+            for (unsigned seed = 1; seed <= 5; ++seed)
+                for (const Shape* s : {static_cast<const Shape*>(nullptr), &curve})
+                    for (double v : {0., 8., -30.}) {
+                        for (int n : {1, -1, 5, 7, -8, 23, 100, -300})
+                            check(runSend(s, v, {n}, 0, edge, 1, seed, start, true, false).total == n, "sent turns are exact");
+                        check(runSend(s, v, {5, -5, 3, 40, -12}, 30, edge, 1, seed, start, true, false).total == 31, "several in a row add up");
+                        for (int n : {1, -4, 25}) {
+                            check(runSend(s, v, {n}, 0, edge, 1, seed, start, false, false).total == n, "one at a time: exact on a value");
+                            check(runSend(s, v, {n}, 0, edge, 1, seed, start, false, true).total == n, "one at a time: exact in a list");
+                        }
+                        check(runSend(s, v, {40, 3}, 1, edge, 1, seed, start, true, false).total == 43, "added while turning");
+                        for (float drift : {0.995f, 1.005f}) {  // the app's draining differs a little from the model
+                            for (int n : {200, -500}) check(std::abs(runSend(s, v, {n}, 0, edge, drift, seed, start, true, false).total - n) <= 1, "fast turns: at most a step off with a 0.5% error");
+                            check(runSend(s, v, {-40}, 0, edge, drift, seed, start, false, false).total == -40, "single steps stay exact with a 0.5% error");
+                        }
+                    }
     std::printf("%d checks, %d failed\n", n, bad);
     return bad != 0;
 }

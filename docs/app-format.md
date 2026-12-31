@@ -138,7 +138,7 @@ into your app; it implements all of this. Requires MIDI Routing 1.1.2 or later (
   exclusive `flock` on `/tmp/s4midi-clock-owner.lock` while you own it, and if you can't get the lock, tell the user
   which app syncs the S-4 instead of sending (`ClockOwner` in the header does the locking).
 
-## Buttons of the front panel
+## Buttons and knobs of the front panel
 
 From Launcher 1.5.0 an app can watch, claim or press front-panel buttons through the input service, while another app
 (the S-4 app or any app made with `s4ui`) is in front. Don't write your own hook for this: two programs hiding or
@@ -163,11 +163,25 @@ claims and lets go of the buttons you hold. If the service restarts, connect aga
 | `claim N BUTTONS [any\|with=BUTTONS] [front=NAME]` | Take presses of these buttons; `N` is your number for the claim. Matches only while nothing else is held, or exactly the `with` buttons, or `any`. Answer: `ok N`, or `busy N BUTTONS APP` if another app has them. Then you get `down PLAY claim=N from=panel ms=…` and `up PLAY claim=N …` |
 | `release N` | Give a claim up |
 | `hold BUTTONS [below]` | Hold these buttons down until the next `hold`; `hold -` lets go. They add to the panel and to other apps' presses. Your own presses don't match your own claims. `below` goes past claims to the app in front (not past an open prompt), to pass on a press you claimed |
+| `turn KNOB AMOUNT [below] [fast]` | Turn a knob (Launcher 1.5.3; see below) |
 | `status` | The program in front, all claims and held buttons, then `end` |
 
 `BUTTONS` are names joined with `+`: `PROJECT CONFIG MOD TRIANGLE SQUARE HEXAGON CIRCLE MATERIAL GRANULAR FILTER COLOR
-SPACE PLAY COPY CLEAR CTRL TRACK SCENE MIX PERFORM TEMP`, and `SELECT P1 … P8` for pressing a knob. Turning knobs isn't
-covered yet.
+SPACE PLAY COPY CLEAR CTRL TRACK SCENE MIX PERFORM TEMP`, and `SELECT P1 … P8` for pressing a knob.
+
+**Turning knobs** (from Launcher 1.5.3; an older service answers `turn` with `error unknown command`). `SELECT` is the main
+knob. Amounts are in clicks of the main knob; for `P1 … P8`, 1 is one step of a value in the S-4 app, turned slowly.
+Positive is clockwise.
+- **Watch:** `watch` also reports `turn P1 +0.75 to=front from=panel ms=…`. `P1 … P8` come in quarters, added up over about
+  10 ms; `SELECT` in whole clicks.
+- **Claim:** `claim N TURN_P1+TURN_SELECT with=MOD front=S4`, alone or together with buttons. You get
+  `turn P1 +0.75 claim=N from=panel ms=…`, and the app in front sees the knob stand still. Unlike a press, who gets it is
+  decided anew all the time: for each click of `SELECT`, and each quarter of `P1 … P8`. Turning can't be used in `with=`.
+- **Send:** `turn P1 +20` (up to 500 at a time, in quarters; whole clicks for `SELECT`). It adds to what is still being
+  turned, and other apps' claims come first unless you add `below`. While a prompt or the task switcher is open, `SELECT`
+  goes there. The S-4 app gets exactly this many steps, past the user's encoder curves, one at a time: about 15 per second.
+- **`fast`** makes them in jumps, about 150 steps per second. Use it only for values (a level, a cutoff): a parameter that
+  picks from a list (SCALE) moves one item per jump and would fall short. A long turn can, rarely, end up a step off. It has no effect on `SELECT`.
 
 Rules for claims:
 - Claim as little as possible: name the program (`front=S4`), leave out `any`, and release the claim whenever your
@@ -185,6 +199,8 @@ s4-input status                      # who is in front, and who claims what
 s4-input watch                       # print presses
 s4-input press PROJECT+CONFIG 100    # press buttons for 100 ms
 s4-input claim PLAY front=S4         # hold a claim and print its presses, until Ctrl-C
+s4-input turn P1 -20 fast            # turn a knob
+s4-input claim TURN_P8 front=S4      # take a knob and print its turns
 ```
 
 ## USB mass storage
