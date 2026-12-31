@@ -16,7 +16,8 @@
 #
 # Leave a feel blank ('') to keep the S-4's own feel for those encoders.
 
-MAIN_FEEL='1 6 8 30 25'         # main encoder: tempo, and main volume on the MIX screen (menus are never changed)
+MAIN_FEEL='1 6 8 30 25'         # main encoder: tempo, and main volume on the MIX screen.
+                                # Scrolling through menus and lists stays as it is: one item per click
 PARAM_FEEL='0.7 16 8 30 40'     # the eight parameter encoders
 
 # Save this file with Unix (LF) line endings.

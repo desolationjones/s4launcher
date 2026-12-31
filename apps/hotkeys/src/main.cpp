@@ -339,7 +339,7 @@ void App::drawCurves() {
     const int row = cell_ % kValues;
     std::string help = kHelp[row];
     if (row == 1 && cell_ < kValues && conf_.main.shape.slow < 1) help = "Below 1, some clicks of the main encoder do nothing.";
-    else if (row == 0 && cell_ < kValues) help = "Tempo, and main volume on MIX. Menus never change. Off: the S-4's own feel.";
+    else if (row == 0 && cell_ < kValues) help = "Tempo, and main volume on MIX. Menus still scroll one item per click.";
     c.text(f, 8, kFooterY - 16, f.fit(help, kSmallPx - 2, Canvas::kW - 16), kSmallPx - 2, kDim);
     drawFooter(c, f, labels());
     scr_.footerLeds(labels(), scr_.panel.held(Button::Mod));
