@@ -18,6 +18,7 @@
 #include <thread>
 #include <vector>
 
+#include "Feel.h"
 #include "Input.h"
 #include "InputClient.h"
 
@@ -320,8 +321,41 @@ int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IOLBF, 0);
     const std::string cmd = argc > 1 ? argv[1] : "";
     if (cmd == "daemon") return Daemon().run();
+    if (cmd == "feel") {  // the encoder curves of the S-4 app (Feel.h); it picks up a change within a second
+        s4feel::Config c;
+        s4feel::load(c);
+        auto print = [](const char* name, const s4feel::Setting& s) {
+            std::printf("%s = %s %g %g %g %g %g\n", name, s.on ? "on" : "off", s.shape.slow, s.shape.fast, s.shape.slowAt, s.shape.fastAt, s.shape.maxHeat);
+        };
+        if (argc == 2) {
+            print("params", c.params);
+            print("main", c.main);
+            return 0;
+        }
+        const std::string group = argv[2], state = argc > 3 ? argv[3] : "";
+        s4feel::Setting* s = group == "main" ? &c.main : group == "params" ? &c.params : nullptr;
+        bool ok = s != nullptr;
+        if (ok && argc == 4 && (state == "on" || state == "off")) {
+            s->on = state == "on";
+        } else if (ok && argc == 8) {
+            float* const to[5] = {&s->shape.slow, &s->shape.fast, &s->shape.slowAt, &s->shape.fastAt, &s->shape.maxHeat};
+            for (int i = 0; i < 5; ++i) *to[i] = float(std::atof(argv[3 + i]));
+            s->on = true;
+            ok = s4feel::valid(s->shape);
+        } else {
+            ok = false;
+        }
+        if (!ok) {
+            std::fprintf(stderr, "usage: s4-input feel [params|main on | off | SLOW FAST SLOW_AT FAST_AT MAX_JUMP]\n"
+                                 "  params: P1..P8   main: tempo and volume   off: the S-4's own feel\n");
+            return 2;
+        }
+        if (s4feel::save(c)) return 0;
+        std::fprintf(stderr, "cannot write %s (install Hotkeys and Encoders first)\n", s4feel::kConfPath);
+        return 1;
+    }
     if (cmd != "status" && cmd != "press" && cmd != "watch" && cmd != "claim") {
-        std::fprintf(stderr, "usage: s4-input status | press BUTTON[+BUTTON...] [MS] [below] | watch | claim BUTTON[+...] [any|with=...] [front=NAME] | daemon\n");
+        std::fprintf(stderr, "usage: s4-input status | press BUTTON[+BUTTON...] [MS] [below] | watch | claim BUTTON[+...] [any|with=...] [front=NAME] | feel [NAME] | daemon\n");
         return 2;
     }
     s4input::Client c("s4-input " + cmd);

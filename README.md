@@ -9,7 +9,7 @@ into the S-4, and run actions with button chords, even while the S-4 app is play
 
 **Contents:** [Installing](#installing) · [The Launcher menu](#the-launcher-menu) · [Wireless Setup](#wireless-setup) ·
 [Sample Server](#sample-server) · [Audio Routing](#audio-routing) · [MIDI Routing](#midi-routing) ·
-[Link Clock](#link-clock) · [Hotkeys](#hotkeys) · [Terminal](#terminal) ·
+[Link Clock](#link-clock) · [Hotkeys and Encoders](#hotkeys-and-encoders) · [Terminal](#terminal) ·
 [Messages, prompts and the task switcher](#messages-prompts-and-the-task-switcher) ·
 [Installing more apps](#installing-more-apps) · [What the Launcher changes](#what-the-launcher-changes-on-the-s-4) ·
 [Removing the Launcher](#removing-the-launcher) · [Troubleshooting](#troubleshooting) ·
@@ -74,7 +74,7 @@ shape buttons (TRIANGLE, SQUARE, HEXAGON, CIRCLE), and Shift + F1 to F4 are the 
 
 ### Hotkey actions
 
-Go to the Launcher · Task switcher (see [Hotkeys](#hotkeys)). Every installed app can also be opened with a hotkey.
+Go to the Launcher · Task switcher (see [Hotkeys and Encoders](#hotkeys-and-encoders)). Every installed app can also be opened with a hotkey.
 
 ## Wireless Setup
 
@@ -261,9 +261,9 @@ The knob or TRIANGLE / SQUARE choose a setting, the knob press or HEXAGON change
 
 - **Link Clock:** on or off. The screen shows the session's tempo and how many Link apps are in it.
 - **Play on the S-4** also waits for the session's next bar. Press Play again before the bar to cancel. Without the
-  Hotkeys app's S-4 hook you may hear a very short click when you press it.
+  Hotkeys and Encoders app's S-4 hook you may hear a very short click when you press it.
 - **S-4 Start/Stop starts Link:** when you start or stop the S-4, the Link session starts and stops with it.
-- In the S-4's MIDI settings, turn on SYNC IN and Start/Stop. SYNC OUT can be on or off (off needs the Hotkeys app's S-4
+- In the S-4's MIDI settings, turn on SYNC IN and Start/Stop. SYNC OUT can be on or off (off needs the Hotkeys and Encoders app's S-4
   hook). While Link Clock is on, a clock arriving on the physical MIDI inputs is ignored.
 - Link Clock sends the clock 10 ms early to make up for the S-4's audio delay, so its sound lands on Link's beat.
 - The first time it is turned on, open the S-4 app from the Launcher again so it can take the clock.
@@ -278,11 +278,14 @@ The knob or TRIANGLE / SQUARE choose a setting, the knob press or HEXAGON change
 
 Link Clock on · Link Clock off · Link Clock on or off · Show Link Clock status.
 
-## Hotkeys
+## Hotkeys and Encoders
 
 ### Overview
 
-Runs an action when you hold a chord of buttons together for a moment: go back to the Launcher, open the task
+Two things: hotkeys for apps and actions, and curves for how the S-4 app's encoders respond (see
+[Encoder curves](#encoder-curves)).
+
+A hotkey runs an action when you hold a chord of buttons together for a moment: go back to the Launcher, open the task
 switcher, open an app, or run one of an app's actions. Hotkeys work in the Launcher, in its apps and inside the S-4
 app, which keeps playing.
 
@@ -295,7 +298,7 @@ app, which keeps playing.
 | Select knob | Turn: move through the chords. Press: edit | |
 | TRIANGLE | Up | Run the chord's action now |
 | SQUARE | Down | Clear the chord |
-| HEXAGON | Edit the chord's action (or change a setting) | |
+| HEXAGON | Edit the chord's action, change a setting, or open Encoder Curves | |
 | CIRCLE | Exit | |
 
 While choosing an action: the select knob or TRIANGLE / SQUARE move through the actions, HEXAGON keeps one, CIRCLE
@@ -310,6 +313,29 @@ cancels.
 
 - **Hotkeys and overlays in the S-4 app** (on by default): lets hotkeys, messages and the task switcher work inside
   the S-4 app. Turned off, the S-4 app runs exactly as it was shipped. Takes effect the next time the S-4 app starts.
+
+### Encoder curves
+
+The S-4 app speeds its encoders up sharply when you turn them fast. **Customize Encoder Curves...**, at the top of the
+list, replaces that with a curve of your own: one for the main encoder (tempo, and main volume on the MIX screen), one for
+the eight parameter encoders. Each can be turned on and off by itself; both are off until you turn them on.
+
+<img src="docs/images/encoder-curves.png" width="480" alt="The numbers of both encoder curves">
+
+| Number | Means |
+|---|---|
+| Slow turn | Steps per turn when you turn slowly. A turn is one click of the main encoder; keep it at 1 or more there, or some clicks do nothing |
+| Fast turn | Steps per turn when you turn fast |
+| Slow up to | Turns per second up to which "slow" applies; above it, the speed-up begins |
+| Fast from | Turns per second from which "fast" applies |
+| Max jump | The largest single jump. Lower is smoother, higher follows fast turns more closely |
+
+- The select knob or TRIANGLE / SQUARE move through the numbers, HEXAGON edits one or turns a curve on or off, CIRCLE goes
+  back. MOD + TRIANGLE puts back the default numbers of that column.
+- Menus and lists in the S-4 app still move one item per click. The Launcher and its apps are not affected.
+- Made for and tested on S-4 OS 2.2.0.
+- **Without the Launcher:** the same curves come as a separate patch on a USB drive (`s4-encoder-curves` zip, with its own
+  README and uninstaller). You can have both: they share one copy and one set of numbers, and the last change counts.
 
 ### Hotkey actions
 
@@ -371,8 +397,9 @@ never changed.
 |---|---|---|
 | `/opt/launcher`: the Launcher, its apps, their settings and logs | Always | Removing the Launcher |
 | `/etc/init.d/S30s4`, the script that starts the S-4 app, replaced so the menu starts first (the original is kept) | Always | Options › Restore factory boot |
-| Boot services in `/etc/init.d`: Audio Routing (keeps the routing), Hotkeys (listens for chords), MIDI Routing (only does anything while Bluetooth is on), Sample Server (only stops sharing at shutdown) | While each app is installed | Removing the app; skipped in safe mode (CTRL) |
-| A library loaded into the S-4 app when it starts, for hotkeys, messages and the task switcher inside it (no file of the S-4 app is changed) | On by default; turn off in Hotkeys | Turning it off, or removing Hotkeys |
+| Boot services in `/etc/init.d`: Audio Routing (keeps the routing), Hotkeys and Encoders (listens for chords), MIDI Routing (only does anything while Bluetooth is on), Sample Server (only stops sharing at shutdown) | While each app is installed | Removing the app; skipped in safe mode (CTRL) |
+| A library loaded into the S-4 app when it starts, for hotkeys, messages and the task switcher inside it (no file of the S-4 app is changed) | On by default; turn off in Hotkeys and Encoders | Turning it off, or removing the app |
+| `/opt/s4-knobs`: a library loaded into the S-4 app for the encoder curves, and their numbers | While Hotkeys and Encoders is installed; does nothing while both curves are off | Removing the app (kept if the separate patch is installed too) |
 | A second library loaded into the S-4 app, to add Bluetooth MIDI to its MIDI input | While Bluetooth is on in MIDI Routing | Turning Bluetooth off, or removing MIDI Routing |
 | `config.txt` on the S-4's boot partition: a line commented out, or added, each marked so it can be undone exactly | Bluetooth on (MIDI Routing), USB audio click fix (Audio Routing) | Turning the setting off, or removing the app |
 | `/usr/bin/msd` (USB mass storage) wrapped so apps can act around it (the original is kept as `msd.factory`) | While Sample Server is sharing, or the click fix is on | Stopping that; the original comes back by itself |

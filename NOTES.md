@@ -12,8 +12,9 @@ system are in [docs/platform-notes.md](docs/platform-notes.md), and the package 
 | `src/` | The Launcher (`Launcher.cpp`), the package catalog (`Packages.cpp`), `s4-overlay` (`Overlay.cpp`) and the S-4 app hook (`Hook.cpp` → `libs4hook.so`) |
 | `lib/` | `s4ui`, the static library every app links: display, canvas and FreeType text, the front panel and LEDs, USB keyboards, footer, dialogs, on-screen keyboard, the overlay/panel-mirror protocol (`Overlay.h`) |
 | `apps/<id>/` | One folder per app: `app.sh` (manifest), scripts, `init.d/` boot services, `src/` |
+| `knobs/` | Encoder curves: the library, its installer `s4-knobs`, and the standalone USB patch (`usb/`) |
 | `scripts/` | What goes on the S-4: `install.sh`, `uninstall.sh`, `S30s4` (the boot script), `launcher-pkg`, `launcher-ctl`, `s4diagnostics` (the USB autorun stub) |
-| `tools/` | `make-usb.sh`, `make-app.sh`, and test tools (`s4keys`, `drmgrab`, `jackpeak`) |
+| `tools/` | `make-usb.sh`, `make-app.sh`, `make-knobs.sh`, and test tools (`s4keys`, `drmgrab`, `jackpeak`) |
 | `toolchain/` | The arm64 build container (`dbuild`) and `check-compat` |
 | `docs/` | Package format, platform notes, the README that goes on the USB drive |
 
@@ -100,7 +101,7 @@ Internals of the smaller apps:
   refuses when `data/link/midi.enabled` exists (its tempo sync is on), and a running `link-clock` releases the clock
   and pauses while `/tmp/s4-link.clock-owner` is fresh.
 - **Terminal** runs `/bin/sh -l` on a pty with a VT102 emulator (`apps/terminal/src/Vt.cpp`).
-- **Hotkeys** turns hotkeys inside the S-4 app on with `/opt/launcher/hook.enabled` (set on first install).
+- **Hotkeys and Encoders** (id `hotkeys`) turns hotkeys inside the S-4 app on with `/opt/launcher/hook.enabled` (set on first install).
 
 ## Encoders in the S-4 app
 
@@ -108,16 +109,50 @@ Measured on OS 2.2.0 (2026-12-30) by forcing P5 and P8 line by line through the 
 `capture` holds it high, waiting for the next panel read after each change) while reading the parameter in the app's
 memory. Same results with the transport stopped and playing.
 - The panel is read every 0.5 ms (99% within 2.7 ms, longest seen 3.3 ms).
-- One step (0.001 of FEEDBACK's and DECAY's range) per full quadrature cycle, 4 line changes, counted on one edge
-  between two line states. `Panel` counts 2 line changes as a detent, so a slow turn should need 2 detents per step.
-- The app accelerates by "heat", kept per knob and regardless of direction: each cycle adds about 6, it drains about
-  0.105 per ms, and a cycle moves max(1, heat) steps, up to about 60. This reproduces the measured totals within 2 steps
-  (24 changes at 4 ms = 72 steps, 40 at 8 ms = 133). After a burst it takes about 300 ms of rest to get back to 1.
+- One step (0.001 of FEEDBACK's and DECAY's range) per 4 line changes, counted from where the knob stood when the app
+  started: from there the first change back counts at once, forward the 4th. There is no fixed edge (an earlier note
+  said so). The knobs rest in all four line states, so they don't seem to have clicks; `Panel` counts 2 changes as one.
+- The app accelerates by "heat", kept per knob and regardless of direction: a count moves floor(1 + heat) steps and adds
+  6.25; heat drains by 0.106 per ms. Jumps reach at least 60. This gives nearly every single jump from 8 to 58 ms per
+  cycle, evenly spaced or in bursts. At a steady speed above 17 cycles per second the heat never stops growing.
 - So steps are exact when cycles are at least 64 ms apart (16 ms per line change; about 15 steps/s): 325 of 325 steps.
   A cycle every 56 ms keeps the heat where it is, so a chosen gain can be held.
 - Both lines changing between two reads is ignored. One line changing (a careless block or release) costs at most one
   step. Hiding a knob properly means keeping the app's own line state and continuing from it.
 - `inject` keeps its mask after it expires: extending `injectUntilMs` without clearing it presses the old buttons again.
+
+### Encoder curves
+
+`knobs/src/Knobs.cpp` (`libs4knobs.so`, with `lib/Feel.h`) changes how the encoders feel without touching the app. It
+reads the real turns, works out from the turning speed how many steps they are worth, and gives the app line changes of
+its own: always 4 in a row (one count, wherever the app counts), started when the app's next jump, from the same heat
+model, fits what is still owed. Turning back drops what is still owed. Large amounts settle in up to 0.35 s, as big jumps
+have to cool down first.
+- **One component, two packages.** Hotkeys and Encoders (`knobs/` in its package) and the standalone patch
+  (`tools/make-knobs.sh` → `dist/s4-encoder-curves-vVERSION.zip`) both install to `/opt/s4-knobs` with `knobs/s4-knobs`,
+  each marked by an `owner.*` file. The newer library stays, the settings are kept, and the folder goes with its last
+  owner. So there is one library and one `knobs.conf`, and curves can't be applied twice (`s4knobs_owner` in the library
+  guards against that as well). A change to the library needs a new `knobs/VERSION`.
+- **Loading.** With the Launcher, its S-4 entry puts the library first in `LD_PRELOAD`, so `libs4hook.so`'s mirror sees
+  the real turns. Without it, the patch adds one marked line to the stock `S30s4`, and to the Launcher's saved copy
+  (`S30s4.factory`) if there is one, so "Restore factory boot" keeps the patch. On a Launcher before 1.5.2 it links the
+  library in `/opt/launcher/hooks/`.
+- **Settings** (`knobs.conf`): `params = on|off SLOW FAST SLOW_AT FAST_AT MAX_JUMP`, and the same for `main`. The library
+  picks up a change within a second. Also `s4-input feel [params|main on|off|NUMBERS]`, and `s4-knobs set`. The limits are
+  in both `valid()` (Feel.h) and `check` (s4-knobs). The app installs with both off, the patch sets what its
+  `s4diagnostics` says each time the drive is plugged in, and its uninstaller turns both off.
+- `tools/test-knobs.sh` runs the real installers in containers in every order: patch, app, both ways round, Launcher
+  removed, older Launcher, newer library, bad numbers, damaged drive.
+- Measured on the S-4 (P5, P7; 1.5 to 10 cycles per second and up to 40): within 2 steps of the prediction, up and down.
+- After a fast turn, a leftover part of a step is dropped, so that the next slow click counts.
+- **Main knob:** the app uses the same rule for the
+  volume on MIX (about 0.09 dB per step at -24 dB) and the tempo (1 BPM per step), one click being one cycle. Ten clicks
+  at 20 ms each gave 23 dB and 192 BPM; with `1 6 8 30 25` they give 5 dB and 54 BPM. Lists move one item per click at
+  any speed, and a shaped knob would lose items there. So the shape only applies while the picture shows the metronome
+  next to the tempo, or the symbol of MIX (`lib/S4Screen.h`: looked at every 80 ms, under 1% of a core). The
+  button lights can't tell: a page's light stays on in its file browser. Not checked: the page symbols with SYNC IN on.
+- `tools/test-feel.cpp` checks the curves against a model of the app. Only the S-4 app is affected, not s4ui apps. Parameters
+  that don't speed up in the app (lists, if there are any) would move less than intended on fast turns; not looked at.
 
 ## Audio Routing
 
@@ -381,6 +416,7 @@ unloaded). `msd-post` starts it again.
 | `/opt/launcher/bin/launcher-ctl`, `s4-overlay`, `s4-input` | App switching; toasts and prompts; the input service and its command line |
 | `/opt/launcher/bin/launcher-msd`, `/opt/launcher/msd.d/` | USB mass storage hooks; `/usr/bin/msd` is a wrapper (factory script: `/usr/bin/msd.factory`) only while an app has a hook |
 | `/opt/launcher/lib/libs4hook.so`, `/opt/launcher/hook.enabled` | The S-4 app hook, and the flag that makes the S-4 entry preload it |
+| `/opt/s4-knobs/` | Encoder curves, shared with the standalone patch (see "Encoder curves") |
 | `/opt/launcher/hooks/*.so` | More libraries the S-4 entry preloads into the S-4 app (from Launcher 1.3.0), put there by apps (MIDI Routing's `libs4midi.so`). Like `libs4hook.so`, they act only in the process named `S4` |
 | `/opt/launcher/apps/<id>/` | Installed apps and libraries |
 | `/opt/launcher/data/<id>/` | Per-app data |

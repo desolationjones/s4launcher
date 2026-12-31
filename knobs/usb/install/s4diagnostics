@@ -1,0 +1,26 @@
+#!/bin/sh
+# Encoder curves for the Torso S-4: a patch that changes how fast turns of the encoders are handled. No Launcher needed.
+#
+# Set the numbers below, copy this file and the "encoder-curves" folder to the root of a FAT32 USB drive, and plug the
+# drive into the S-4 while it is running. SAVE YOUR PROJECT FIRST: the S-4 app is restarted.
+# To change the numbers later, edit this file and plug the drive in again. See README.txt.
+#
+# ---------------------------------------------------------------------------------------------------------------
+# Five numbers for each feel. A "turn" is one cycle of the encoder: one click of the main encoder.
+#
+#   1  slow       steps per turn when you turn slowly (0.1 to 100). Main encoder: at least 1, or some clicks do nothing
+#   2  fast       steps per turn when you turn fast (0.1 to 100)
+#   3  slow at    turns per second up to which "slow" applies (0.1 or more)
+#   4  fast at    turns per second from which "fast" applies (more than "slow at", up to 100)
+#   5  max jump   how far a value may jump at once (1 to 55): lower is smoother, higher follows fast turns more closely
+#
+# Leave a feel blank ('') to keep the S-4's own feel for those encoders.
+
+MAIN_FEEL='1 6 8 30 25'         # main encoder: tempo, and main volume on the MIX screen (menus are never changed)
+PARAM_FEEL='0.7 16 8 30 40'     # the eight parameter encoders
+
+# Save this file with Unix (LF) line endings.
+# ---------------------------------------------------------------------------------------------------------------
+
+export MAIN_FEEL PARAM_FEEL
+exec sh "$(dirname "$0")/encoder-curves/run.sh" install

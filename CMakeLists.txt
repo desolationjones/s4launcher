@@ -49,6 +49,13 @@ target_include_directories(s4hook PRIVATE lib)
 target_link_libraries(s4hook PRIVATE PkgConfig::DRM dl pthread)
 set_target_properties(s4hook PROPERTIES PREFIX "lib" OUTPUT_NAME "s4hook")
 
+# Encoder curves: the library that shapes the S-4 app's knobs. Hotkeys and Encoders and the standalone patch
+# (tools/make-knobs.sh) install the same file.
+add_library(s4knobs SHARED knobs/src/Knobs.cpp)
+target_include_directories(s4knobs PRIVATE lib)
+target_link_libraries(s4knobs PRIVATE PkgConfig::DRM dl pthread)
+set_target_properties(s4knobs PROPERTIES PREFIX "lib" OUTPUT_NAME "s4knobs" CXX_VISIBILITY_PRESET hidden)
+
 # The input service: watch, claim and press front-panel buttons (lib/Input.h, lib/InputClient.h)
 add_executable(s4-input src/Input.cpp)
 target_include_directories(s4-input PRIVATE lib)

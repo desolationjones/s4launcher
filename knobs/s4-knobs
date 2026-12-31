@@ -1,0 +1,133 @@
+#!/bin/sh
+# s4-knobs: installs and removes the encoder curves (libs4knobs.so) of the S-4 app.
+#
+# Two packages carry this same component: Hotkeys and Encoders (a Launcher app, owner "launcher") and the standalone
+# patch on a USB drive (owner "patch"). Both use /opt/s4-knobs, so there is only ever one library and one knobs.conf:
+#   libs4knobs.so  s4-knobs  VERSION  knobs.conf  owner.launcher  owner.patch
+# It stays until its last owner is removed. They differ in what makes the S-4 app load the library: without the Launcher
+# it is one line in /etc/init.d/S30s4; with it, the Launcher's S-4 entry.
+#
+#   s4-knobs install OWNER       from the folder this script is in; an installed newer version is kept
+#   s4-knobs remove OWNER
+#   s4-knobs set params|main "SLOW FAST SLOW_AT FAST_AT MAX_JUMP" | on | off
+#   s4-knobs check "NUMBERS"     exit 0 if the five numbers can be used
+#   s4-knobs reset               the S-4's own feel for all encoders, and no start-up line (the patch's uninstaller)
+#   s4-knobs status
+# PREFIX: another root folder, for tests.
+D=$PREFIX/opt/s4-knobs
+L=$PREFIX/opt/launcher
+CONF=$D/knobs.conf
+INIT=$PREFIX/etc/init.d/S30s4
+MARK='# s4-knobs: encoder curves'
+SRC=$(cd "$(dirname "$0")" && pwd)
+die() { echo "s4-knobs: $*" >&2; exit 1; }
+
+older() {  # older A B: version A is lower than B
+  awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) {
+    if (x[i] + 0 < y[i] + 0) exit 0; if (x[i] + 0 > y[i] + 0) exit 1 } exit 1 }'
+}
+put() { cp "$1" "$2.new" && chmod "$3" "$2.new" && mv -f "$2.new" "$2" || die "cannot write $2 (disk full?)"; }
+
+check() {  # the same limits as valid() in lib/Feel.h
+  echo "$1" | awk 'NF != 5 { exit 1 }
+    { for (i = 1; i <= 5; i++) if ($i !~ /^([0-9]+\.?[0-9]*|\.[0-9]+)$/) exit 1
+      exit !($1 >= 0.1 && $1 <= 100 && $2 >= 0.1 && $2 <= 100 && $3 >= 0.1 && $4 <= 100 && $4 > $3 && $5 >= 1 && $5 <= 55) }'
+}
+line() { sed -n "s/^ *$1 *= *//p" "$CONF" 2>/dev/null | tail -n 1; }
+set_group() {  # set_group params|main NUMBERS|on|off
+  p=$(line params); m=$(line main)
+  [ -n "$p" ] || p='off 0.7 16 8 30 40'
+  [ -n "$m" ] || m='off 1 6 8 30 25'
+  case "$1" in params) v=$p ;; main) v=$m ;; *) die "set: params or main, not '$1'" ;; esac
+  case "$2" in
+    on | off) v="$2 ${v#* }" ;;
+    *) check "$2" || die "these five numbers can't be used: '$2'"; v="on $(echo $2)" ;;
+  esac
+  case "$1" in params) p=$v ;; main) m=$v ;; esac
+  {
+    echo "# S-4 encoder curves: on|off, then SLOW FAST SLOW_AT FAST_AT MAX_JUMP. off = the S-4's own feel"
+    echo "params = $p"
+    echo "main = $m"
+  } >"$CONF.tmp" && mv -f "$CONF.tmp" "$CONF" || die "cannot write $CONF"
+}
+
+# The S-4's own start-up script, and the copy of it the Launcher keeps for "Restore factory boot"
+stock_scripts() {
+  for f in "$INIT" "$L/S30s4.factory"; do
+    [ -f "$f" ] && grep -q S4-service "$f" && ! grep -q LAUNCHER_INIT "$f" && echo "$f"
+  done
+}
+rewrite() {  # rewrite FILE: takes the new contents from stdin; only swapped in if they are a sound script
+  cat >"$1.knobs" && grep -q S4-service "$1.knobs" && sh -n "$1.knobs" && chmod 755 "$1.knobs" && mv -f "$1.knobs" "$1" || {
+    rm -f "$1.knobs"; die "could not change $1; it is as it was"; }
+}
+boot_on() {
+  for f in $(stock_scripts); do
+    grep -qF "$MARK" "$f" && continue
+    awk -v l="[ -f /opt/s4-knobs/libs4knobs.so ] && export LD_PRELOAD=/opt/s4-knobs/libs4knobs.so $MARK" \
+      '{ print } NR == 1 { print l }' "$f" | rewrite "$f" || exit 1
+    echo "start-up line added to ${f#"$PREFIX"}"
+  done
+  # A Launcher from before 1.5.2 loads what is linked here. Newer ones know /opt/s4-knobs.
+  if [ -d "$L/apps/factory" ] && ! grep -q s4-knobs "$L/apps/factory/app.sh"; then
+    mkdir -p "$L/hooks" && ln -sf /opt/s4-knobs/libs4knobs.so "$L/hooks/libs4knobs.so" && echo "linked for the Launcher"
+  fi
+}
+boot_off() {
+  for f in $(stock_scripts); do
+    grep -qF "$MARK" "$f" || continue
+    grep -vF "$MARK" "$f" | rewrite "$f" || exit 1
+    echo "start-up line removed from ${f#"$PREFIX"}"
+  done
+  rm -f "$L/hooks/libs4knobs.so"
+}
+
+case "$1" in
+  install)
+    case "$2" in launcher | patch) ;; *) die "install: launcher or patch" ;; esac
+    new=$(cat "$SRC/VERSION") && [ -f "$SRC/libs4knobs.so" ] || die "incomplete package in $SRC"
+    mkdir -p "$D" || die "cannot create $D"
+    have=$(cat "$D/VERSION" 2>/dev/null)
+    if [ -f "$D/libs4knobs.so" ] && [ -f "$D/s4-knobs" ] && [ -n "$have" ] && older "$new" "$have"; then
+      echo "encoder curves $have are already installed (newer than $new), kept"
+    else
+      put "$SRC/libs4knobs.so" "$D/libs4knobs.so" 644
+      put "$SRC/s4-knobs" "$D/s4-knobs" 755
+      put "$SRC/VERSION" "$D/VERSION" 644
+      echo "encoder curves $new installed${have:+ (was $have)}"
+    fi
+    [ -f "$CONF" ] || { set_group params off; set_group main off; }
+    touch "$D/owner.$2"
+    if [ "$2" = patch ]; then boot_on; fi
+    sync
+    ;;
+  remove)
+    case "$2" in launcher | patch) ;; *) die "remove: launcher or patch" ;; esac
+    rm -f "$D/owner.$2"
+    if [ "$2" = patch ]; then boot_off; fi
+    if [ -f "$D/owner.launcher" ] || [ -f "$D/owner.patch" ]; then
+      echo "encoder curves kept: $(cd "$D" && echo owner.*) still uses them"
+    else
+      boot_off
+      rm -f "$D/libs4knobs.so" "$D/s4-knobs" "$D/VERSION" "$CONF" "$CONF.tmp"
+      rmdir "$D" 2>/dev/null
+      echo "encoder curves removed"
+    fi
+    sync
+    ;;
+  reset)
+    [ -f "$CONF" ] && { set_group params off; set_group main off; echo "all encoders set to the S-4's own feel"; }
+    # an owner whose app is gone (the Launcher was removed in some other way) doesn't count
+    [ -f "$L/apps/hotkeys/app.sh" ] || rm -f "$D/owner.launcher"
+    "$0" remove patch
+    ;;
+  set) [ -d "$D" ] || die "not installed"; set_group "$2" "$3"; sync ;;
+  check) check "$2"; exit ;;
+  status)
+    echo "version $(cat "$D/VERSION" 2>/dev/null || echo '-'), owners: $(ls "$D" 2>/dev/null | sed -n 's/^owner\.//p' | tr '\n' ' ')"
+    echo "params = $(line params)"
+    echo "main = $(line main)"
+    ;;
+  *) sed -n 's/^#   //p' "$0"; exit 2 ;;
+esac
+exit 0

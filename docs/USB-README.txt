@@ -18,7 +18,8 @@ the Launcher running (no menu, no app services). To undo: Launcher > Options (CI
 
 Bundled apps: Wireless Setup, Sample Server (open the S-4's samples and projects from a computer over
 Wi-Fi), Terminal (needs a USB keyboard), Audio Routing (USB channel order, better sound with USB audio
-interfaces plugged into the S-4, three saved setups, optional USB audio click fix), Hotkeys (button
+interfaces plugged into the S-4, three saved setups, optional USB audio click fix), Hotkeys
+and Encoders (your own curves for how the S-4's encoders speed up, and button
 chords that switch apps or run actions, also inside the S-4 app; for example hold PROJECT + CONFIG +
 PERFORM for a task switcher over whatever is running) and MIDI Routing (Bluetooth MIDI devices such as
 the OP-1 Field played into the S-4; Bluetooth stays off until you turn it on there).

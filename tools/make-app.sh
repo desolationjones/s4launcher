@@ -22,7 +22,7 @@ for f in "$A"/*.sh "$A"/*-ctl; do [ -f "$f" ] && [ "$(basename "$f")" != app.sh 
 case "$ID" in
   midi-routing) cp "$B/midi-routing" "$B/ble-midid" "$B/libs4midi.so" "$OUT/" ;;
   audio-routing) cp "$B/audio-routing" "$B/audio-routing-service" "$OUT/" ;;
-  hotkeys) cp "$B/hotkeys" "$B/hotkeysd" "$OUT/" ;;
+  hotkeys) cp "$B/hotkeys" "$B/hotkeysd" "$OUT/"; mkdir "$OUT/knobs"; cp "$B/libs4knobs.so" "$L/knobs/s4-knobs" "$L/knobs/VERSION" "$OUT/knobs/" ;;
   wifi-setup) cp "$B/wifi-setup" "$B/s4-regdom" "$OUT/"; cp -R "$A/regdb" "$OUT/" ;;
   terminal) cp "$B/terminal" "$OUT/" ;;
   sample-server) cp "$B/sample-server" "$OUT/" ;;

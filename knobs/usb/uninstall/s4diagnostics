@@ -1,0 +1,6 @@
+#!/bin/sh
+# Encoder curves for the Torso S-4: the uninstaller. All encoders get the S-4's own feel back.
+#
+# Copy this file and the "encoder-curves" folder to the root of a FAT32 USB drive, and plug the drive into the S-4
+# while it is running. SAVE YOUR PROJECT FIRST: the S-4 app is restarted.
+exec sh "$(dirname "$0")/encoder-curves/run.sh" uninstall
