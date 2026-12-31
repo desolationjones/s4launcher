@@ -126,7 +126,7 @@ The same control always does the same kind of thing, in every app:
 ## Using front-panel buttons from the background
 
 A service or action that needs a button while another app is in front asks the input service for it (`docs/app-format.md`,
-"Buttons of the front panel"). It tells apps when a button is taken and makes sure a crash never leaves one blocked.
+"Buttons and knobs of the front panel"). It tells apps when a button is taken and makes sure a crash never leaves one blocked.
 
 ## Style guide: feedback, prompts and restarts
 

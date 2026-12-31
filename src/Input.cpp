@@ -4,6 +4,8 @@
 //   s4-input status                             who is in front, claims and held buttons
 //   s4-input press BUTTON[+BUTTON...] [MS] [below]   press buttons for MS (default 300)
 //   s4-input watch                              print every press until Ctrl-C
+//   s4-input state                              what the S-4 app shows and does now
+//   s4-input follow                             the same, and every change until Ctrl-C
 //   s4-input turn KNOB AMOUNT [below] [fast]    turn SELECT or P1..P8: 1 = one click, or one step in the S-4 app
 //   s4-input claim CONTROL[+...] [any|with=BUTTON[+...]] [front=NAME]   hold a claim and print what it gets (testing)
 //
@@ -13,7 +15,9 @@
 #include <signal.h>
 #include <sys/eventfd.h>
 
+#include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <sstream>
@@ -23,6 +27,7 @@
 #include "Feel.h"
 #include "Input.h"
 #include "InputClient.h"
+#include "S4Status.h"
 
 using namespace s4in;
 
@@ -57,6 +62,8 @@ std::string controlNames(uint64_t m) {
     return s.empty() ? "-" : s;
 }
 constexpr uint64_t kPresses = (1ull << kControls) - 1;
+constexpr uint16_t kPlay = 12;
+static_assert(std::string_view(kNames[kPlay]) == "PLAY");
 
 struct ClientClaim {
     int number;
@@ -66,10 +73,10 @@ struct Conn {
     int fd;
     uint32_t id = 0, pid = 0;
     std::string name;
-    bool watch = false;
+    bool watch = false, follow = false;
     std::vector<ClientClaim> claims;
     Source top{}, below{};
-    bool dead = false;
+    bool dead = false, told = false;
 };
 
 class Daemon {
@@ -106,6 +113,10 @@ public:
                 (void)!write(ev, &one, 8);
             }
         }).detach();
+        s4_ = new s4status::Follower([ev] {  // never destroyed: its thread may outlive this
+            const uint64_t one = 1;
+            (void)!write(ev, &one, 8);
+        });
         seen_ = ld(h_->evSeq);
         while (!gQuit) {
             st(h_->daemonMs, nowMs());
@@ -150,6 +161,7 @@ public:
             }
             if (std::erase_if(retired_, [](const Retired& r) { return nowMs() >= r.until; })) gone = true;
             if (gone) publish();
+            follow();
         }
         conns_.clear();
         publish();
@@ -200,6 +212,7 @@ private:
             if (turn) std::snprintf(amount, sizeof amount, " %+g", e.turned / 4.0);
             const std::string what = turn ? std::string("turn ") + kTurnNames[e.control - kTurn0] + amount
                                           : std::string(e.down ? "down " : "up ") + kNames[e.control];
+            if (e.control == kPlay && e.down && !e.claim) s4_->playPressed();
             const std::string rest = " from=" + sourceName(e.source) + " ms=" + std::to_string(e.ms);
             std::string to = e.claim == kPrompt ? "prompt" : "front";
             for (auto& c : conns_)
@@ -253,6 +266,60 @@ private:
         publish();
         return "ok " + n;
     }
+    // --- "follow": what the S-4 app does, and who has the clock and the controls
+    static std::string describe(const Claim& k) {
+        return controlNames(k.controls) + (k.any ? " any" : k.with ? " with=" + controlNames(k.with) : " alone") +
+               (k.front[0] ? " front=" + std::string(k.front) : "");
+    }
+    // The program that has the S-4 app's clock: its claim on the MIDI hub, or LINK AUDIO BRIDGE's own (S4MidiClient.h)
+    static std::string clockOwner() {
+        for (const char* path : {"/tmp/s4midi-clock-owner", "/tmp/s4-link.clock-owner"}) {
+            struct stat s {};
+            timespec now;
+            clock_gettime(CLOCK_REALTIME, &now);
+            long pid = 0;
+            std::string name;
+            if (stat(path, &s) != 0 || !(std::ifstream(path) >> pid) || pid <= 0) continue;
+            if (path[7] == '-' && now.tv_sec - s.st_mtim.tv_sec > 5) continue;  // rewritten while it syncs
+            if (std::getline(std::ifstream("/proc/" + std::to_string(pid) + "/comm"), name) && !name.empty()) return name;
+        }
+        return "-";
+    }
+    void follow() {
+        const bool any = std::any_of(conns_.begin(), conns_.end(), [](auto& c) { return c->follow && !c->dead; });
+        s4_->follow(any && front_ == "S4");
+        if (!any) {
+            told_.clear();
+            return;
+        }
+        const s4status::State s = front_ == "S4" ? s4_->state() : s4status::State{};
+        const std::vector<std::string> now = {"tempo " + s.tempo, "playing " + s.playing, "page " + s.page, "track " + s.track,
+                                              "clock " + clockOwner()};
+        std::vector<std::string> claims, lines;
+        for (auto& c : conns_)
+            for (auto& k : c->claims) claims.push_back(describe(k.c) + " by " + c->name);
+        auto missing = [&](std::vector<std::string> from, const std::vector<std::string>& in, const char* what) {
+            for (const std::string& x : in)
+                if (auto i = std::find(from.begin(), from.end(), x); i != from.end()) from.erase(i);
+            for (const std::string& x : from) lines.push_back(what + x);
+        };
+        for (size_t i = 0; i < now.size(); ++i)
+            if (i >= told_.size() || told_[i] != now[i]) lines.push_back("state " + now[i]);
+        missing(toldClaims_, claims, "released ");
+        missing(claims, toldClaims_, "claimed ");
+        for (auto& c : conns_) {
+            if (!c->follow || c->dead) continue;
+            if (!c->told) {  // new: everything
+                for (const std::string& x : now) say(*c, "state " + x);
+                for (const std::string& x : claims) say(*c, "claimed " + x);
+                c->told = true;
+            } else {
+                for (const std::string& x : lines) say(*c, x);
+            }
+        }
+        told_ = now;
+        toldClaims_ = claims;
+    }
     void serve(Conn& c) {
         for (;;) {
             char b[512];
@@ -272,6 +339,10 @@ private:
             } else if (cmd == "watch") {
                 c.watch = true;
                 say(c, "ok watch");
+            } else if (cmd == "follow") {
+                c.follow = true;
+                c.told = false;
+                say(c, "ok follow");
             } else if (cmd == "claim" || cmd == "release") {
                 int number = 0;
                 if (!(in >> number)) {
@@ -332,8 +403,7 @@ private:
                 say(c, "front " + frontName());
                 for (auto& o : conns_) {
                     for (auto& k : o->claims)
-                        say(c, "claim " + controlNames(k.c.controls) + (k.c.any ? " any" : k.c.with ? " with=" + controlNames(k.c.with) : " alone") +
-                                   (k.c.front[0] ? " front=" + std::string(k.c.front) : "") + " by " + o->name);
+                        say(c, "claim " + describe(k.c) + " by " + o->name);
                     if (o->top.held | o->below.held) say(c, "held " + controlNames(o->top.held | o->below.held) + " by " + o->name);
                 }
                 say(c, "end");
@@ -352,6 +422,8 @@ private:
     std::vector<Retired> retired_;
     uint32_t nextId_ = 1, seen_ = 0;
     std::string front_ = "none";
+    s4status::Follower* s4_ = nullptr;
+    std::vector<std::string> told_, toldClaims_;  // what those who follow know
 };
 
 // Prints lines until `until` returns true or time runs out.
@@ -408,8 +480,8 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "cannot write %s (install Hotkeys and Encoders first)\n", s4feel::kConfPath);
         return 1;
     }
-    if (cmd != "status" && cmd != "press" && cmd != "watch" && cmd != "claim" && cmd != "turn") {
-        std::fprintf(stderr, "usage: s4-input status | press BUTTON[+BUTTON...] [MS] [below] | turn KNOB AMOUNT [below] [fast] | watch | claim CONTROL[+...] [any|with=...] [front=NAME] | feel ... | daemon\n"
+    if (cmd != "status" && cmd != "press" && cmd != "watch" && cmd != "claim" && cmd != "turn" && cmd != "follow" && cmd != "state") {
+        std::fprintf(stderr, "usage: s4-input status | state | follow | press BUTTON[+BUTTON...] [MS] [below] | turn KNOB AMOUNT [below] [fast] | watch | claim CONTROL[+...] [any|with=...] [front=NAME] | feel ... | daemon\n"
                              "  KNOB: SELECT, P1..P8   CONTROL: a button, or TURN_SELECT, TURN_P1..TURN_P8\n");
         return 2;
     }
@@ -460,7 +532,23 @@ int main(int argc, char** argv) {
         });
         return ok ? 0 : 1;
     }
-    std::string req = cmd == "watch" ? "watch" : "claim 1";
+    if (cmd == "state") {  // waits until everything is known; the tempo isn't in a menu
+        c.send("follow");
+        std::map<std::string, std::string> v;
+        bool ok = false, s4 = true;
+        const uint64_t end = nowMs() + 1500;
+        while (s4 && nowMs() < end && (v.size() < 5 || v["tempo"] == "-" || v["playing"] == "-" || v["page"] == "-"))
+            lines(c, 100, [&](const std::string& l) {
+                if (l.rfind("front ", 0) == 0) v["front"] = l.substr(6), s4 = l == "front S4";
+                if (l == "ok follow") ok = true;
+                if (l.rfind("state ", 0) == 0) v[l.substr(6, l.find(' ', 6) - 6)] = l.substr(l.find(' ', 6) + 1);
+                return false;
+            });
+        if (!ok) return 1;
+        for (const char* k : {"front", "tempo", "playing", "page", "track", "clock"}) std::printf("%s %s\n", k, v[k].empty() ? "-" : v[k].c_str());
+        return 0;
+    }
+    std::string req = cmd == "follow" ? "follow" : cmd == "watch" ? "watch" : "claim 1";
     for (int i = 2; i < argc; ++i) req += std::string(" ") + argv[i];
     c.send(req);
     lines(c, -1, [&](const std::string& l) {

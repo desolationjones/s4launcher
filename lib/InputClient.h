@@ -1,5 +1,5 @@
 // Client of the Launcher's input service (s4-input), for apps that watch, claim or press front-panel buttons.
-// Header-only, MIT: copy it into your app. Protocol and rules: docs/app-format.md, "Buttons of the front panel".
+// Header-only, MIT: copy it into your app. Protocol and rules: docs/app-format.md, "Buttons and knobs of the front panel".
 #pragma once
 
 #include <sys/socket.h>

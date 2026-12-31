@@ -164,6 +164,7 @@ claims and lets go of the buttons you hold. If the service restarts, connect aga
 | `release N` | Give a claim up |
 | `hold BUTTONS [below]` | Hold these buttons down until the next `hold`; `hold -` lets go. They add to the panel and to other apps' presses. Your own presses don't match your own claims. `below` goes past claims to the app in front (not past an open prompt), to pass on a press you claimed |
 | `turn KNOB AMOUNT [below] [fast]` | Turn a knob (Launcher 1.5.3; see below) |
+| `follow` | What the S-4 app shows and does, now and at every change (Launcher 1.5.4; see below) |
 | `status` | The program in front, all claims and held buttons, then `end` |
 
 `BUTTONS` are names joined with `+`: `PROJECT CONFIG MOD TRIANGLE SQUARE HEXAGON CIRCLE MATERIAL GRANULAR FILTER COLOR
@@ -181,7 +182,24 @@ Positive is clockwise.
   turned, and other apps' claims come first unless you add `below`. While a prompt or the task switcher is open, `SELECT`
   goes there. The S-4 app gets exactly this many steps, past the user's encoder curves, one at a time: about 15 per second.
 - **`fast`** makes them in jumps, about 150 steps per second. Use it only for values (a level, a cutoff): a parameter that
-  picks from a list (SCALE) moves one item per jump and would fall short. A long turn can, rarely, end up a step off. It has no effect on `SELECT`.
+  picks from a list (SCALE) moves one item per jump and would fall short. A long turn can, rarely, end up a step
+  off. It has no effect on `SELECT`.
+
+**Following the S-4 app** (from Launcher 1.5.4, OS 2.2.0). After `follow` you get `ok follow`, one line for each of these,
+and from then on a line whenever one changes. It is read-only: following claims nothing and changes nothing.
+
+| Line | |
+|---|---|
+| `state tempo 120.0` | As shown on the screen. In menus, which don't show it, it stays what it was |
+| `state playing yes` | `yes` or `no`, about 0.2 s after a start and 0.3 to 0.6 s after a stop: not for timing |
+| `state page FILTER` | The page, by the name of its button (without `TEMP` and `CTRL`). A menu or browser opened from a page counts as that page |
+| `state track 1` | The track last shown: `MIX`, `SCENE` and menus don't show one |
+| `state clock link-clock` | The program that drives the S-4 app's clock through the MIDI hub, or `-` |
+| `claimed BUTTONS … by APP`, `released BUTTONS … by APP` | Who has which controls, in the form `status` uses |
+
+- `-` means unknown: the S-4 app isn't in front, hasn't shown it yet, or looks different (another OS version or theme). Be
+  ready for it at any time, and ignore `state` lines you don't know.
+- It costs about 1% of one core while anyone follows, and nothing otherwise: close the connection when you don't need it.
 
 Rules for claims:
 - Claim as little as possible: name the program (`front=S4`), leave out `any`, and release the claim whenever your
@@ -197,6 +215,8 @@ From a shell or for testing (`/opt/launcher/bin/s4-input`):
 ```sh
 s4-input status                      # who is in front, and who claims what
 s4-input watch                       # print presses
+s4-input state                       # tempo, playing, page, track, clock: once
+s4-input follow                      # the same, and every change
 s4-input press PROJECT+CONFIG 100    # press buttons for 100 ms
 s4-input claim PLAY front=S4         # hold a claim and print its presses, until Ctrl-C
 s4-input turn P1 -20 fast            # turn a knob

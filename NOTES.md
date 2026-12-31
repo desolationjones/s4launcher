@@ -287,6 +287,20 @@ taken), and it stays when the Launcher ends. It is the only writer of the claims
 - Apps built with an older `s4ui` ignore claims on turning, and turns sent to them.
 - Test: `tools/test-input.cpp` runs the real service against a made-up panel in a container (it prints each check).
 
+### Following the S-4 app
+
+`follow` (1.5.4, `lib/S4Status.h`) reads everything from outside, in a thread of `s4-input daemon`; nothing is added to the S-4 app.
+- **Page:** the button of the page is lit (green 1530, the others 1071 with the backlight on). A read of one light takes
+  up to 3 ms, as the bus is shared with the S-4 app, so only the page's own light is read, and all 12 after a change.
+- **Tempo and track:** the picture on the display, every 0.1 s. The digits stand in fixed cells and were drawn the same to
+  the pixel in every capture; the closest two differ by 89 pixels, 20 are allowed. A value counts when read twice.
+- **Playing:** the light of the Play button, as in Link Clock (`lib/PlayLight.h`, shared). SYNC IN doesn't change the header.
+- The display is opened without keeping DRM master, or the next program in front couldn't show anything. Tested: the
+  S-4 app restarted while being followed.
+- With an external clock the S-4 itself shows odd values for a moment (4.8 at first), and they are passed on.
+- Measured: page, track and start within 0.1 to 0.35 s, stop 0.3 s after a press of Play; 0.9% of a core.
+- `tools/test-status.cpp` checks the readers, also with pictures from the S-4; `tools/test-input.cpp` the protocol.
+
 ## Hotkeys
 
 `hotkeysd` (boot service `S31hotkeys`) watches the panel mirror and runs an action when exactly a chord's buttons have

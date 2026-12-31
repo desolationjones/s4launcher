@@ -16,7 +16,9 @@
 using namespace s4in;
 static std::atomic<uint64_t> gPanel{0}, gSeen{0}, gMirror{0}, gCapture{0}, gPresses{0};
 static std::atomic<bool> gRun{true};
-static std::atomic<int> gKnob[kTurns], gKnobSeen[kTurns], gKnobMirror[kTurns], gTaken[kTurns], gJumps{0}, gFast{-1};  // positions; line changes in all
+static std::atomic<int> gKnob[kTurns], gKnobSeen[kTurns], gKnobMirror[kTurns], gTaken[kTurns];  // positions; line changes in all
+static std::atomic<int> gJumps{0}, gFast{-1};
+static std::atomic<bool> gPause{false};  // the program in front hangs or is gone
 static int gFail = 0;
 static uint64_t C(const char* n) {
     for (int c = 0; c < kControls; ++c)
@@ -32,6 +34,10 @@ static void reader() {  // the program in front
     Reader r;
     uint64_t prev = 0;
     while (gRun) {
+        if (gPause) {
+            ms(5);
+            continue;
+        }
         uint8_t rx[6], cap[8]{};
         std::memset(rx, 0xFF, 6);
         press(rx, gPanel);
@@ -85,6 +91,7 @@ static pid_t startDaemon(const char* path) {
     const pid_t p = fork();
     if (p == 0) {
         prctl(PR_SET_PDEATHSIG, SIGKILL);
+        setenv("S4_INPUT_STATE_FILE", "/tmp/test-state", 1);  // instead of the S-4's screen and lights
         execl(path, "s4-input", "daemon", nullptr);
         _exit(127);
     }
@@ -275,6 +282,53 @@ int main(int, char** argv) {
         a.close(), ms(40);
         turn(SEL, 4);
         check("claimer gone: the app gets the knob back", seen(SEL) == 4 && gJumps == 0);
+    }
+    {   // "follow"
+        auto state = [](const char* s) {
+            FILE* f = std::fopen("/tmp/test-state.new", "w");
+            std::fputs(s, f), std::fclose(f), std::rename("/tmp/test-state.new", "/tmp/test-state");
+            ms(100);
+        };
+        auto count = [](const std::vector<std::string>& v, const std::string& start) {
+            int n = 0;
+            for (auto& l : v) n += l.rfind(start, 0) == 0;
+            return n;
+        };
+        state("120.0 no FILTER 2");
+        s4input::Client f("F"), a("My App"), g("G");
+        f.connect(), a.connect(), a.send("claim 1 PLAY+TURN_P1 with=MOD front=S4"), drain(a);
+        f.send("follow"), ms(100);
+        auto v = drain(f);
+        check("follow: everything at once", has(v, "ok follow") && has(v, "state tempo 120.0") && has(v, "state playing no") && has(v, "state page FILTER") &&
+                                                has(v, "state track 2") && has(v, "state clock -") && has(v, "claimed PLAY+TURN_P1 with=MOD front=S4 by My App"));
+        ms(400);
+        check("nothing while nothing changes", drain(f).empty());
+        state("121.5 yes FILTER 2");
+        v = drain(f);
+        check("only what changed", v.size() == 2 && has(v, "state tempo 121.5") && has(v, "state playing yes"));
+        g.connect(), g.send("follow"), ms(60);
+        check("a second one gets everything, the first nothing", count(drain(g), "state ") == 5 && drain(f).empty());
+        a.send("claim 2 TURN_SELECT any"), ms(40);
+        check("a new claim", has(drain(f), "claimed TURN_SELECT any by My App"));
+        a.close(), ms(60);
+        v = drain(f);
+        check("an app that leaves: its claims are released", v.size() == 2 && count(v, "released ") == 2);
+        if (FILE* o = std::fopen("/tmp/s4midi-clock-owner", "w")) std::fprintf(o, "%d\n", int(getpid())), std::fclose(o);
+        ms(350);
+        check("who has the clock", has(drain(f), "state clock S4"));
+        if (FILE* o = std::fopen("/tmp/s4midi-clock-owner", "w")) std::fprintf(o, "999999\n"), std::fclose(o);
+        ms(350);
+        check("an owner that is gone doesn't count", has(drain(f), "state clock -"));
+        std::remove("/tmp/s4midi-clock-owner");
+        tap(play);
+        check("followers get no presses", count(drain(f), "down ") == 0);
+        drain(g);
+        gPause = true, ms(1400);
+        v = drain(f);
+        check("nobody in front: unknown", has(v, "state tempo -") && has(v, "state playing -") && has(v, "state page -"));
+        gPause = false, ms(400);
+        check("back: known again", has(drain(f), "state tempo 121.5"));
+        f.close(), g.close(), ms(40);
     }
     {
         s4input::Client w("w");

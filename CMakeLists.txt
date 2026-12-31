@@ -59,7 +59,7 @@ set_target_properties(s4knobs PROPERTIES PREFIX "lib" OUTPUT_NAME "s4knobs" CXX_
 # The input service: watch, claim and press front-panel buttons (lib/Input.h, lib/InputClient.h)
 add_executable(s4-input src/Input.cpp)
 target_include_directories(s4-input PRIVATE lib)
-target_link_libraries(s4-input PRIVATE pthread)
+target_link_libraries(s4-input PRIVATE PkgConfig::DRM pthread)
 
 # Hotkeys: the chord service and its settings screen
 add_executable(hotkeysd apps/hotkeys/src/hotkeysd.cpp apps/hotkeys/src/Hotkeys.cpp src/Packages.cpp)
