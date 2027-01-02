@@ -9,8 +9,8 @@
 //   link-clock [--quantum 4] [--follow] [--lead MS] [--status FILE] [--verbose]
 // --lead MS: how much earlier than Link's beat the clock goes out, to make up for the S-4's audio delay (default 10).
 // --status FILE: rewritten twice a second with peers=, tempo=, playing=, hub= (0 when the MIDI hub isn't loaded in the
-// S-4 app, so clock can't be delivered), s4out= (clock ticks seen from the S-4 app's MIDI output) and blocked= (1 while
-// another program owns the clock: nothing is sent then).
+// S-4 app, so clock can't be delivered), s4out= (clock ticks seen from the S-4 app's MIDI output), blocked= (1 while
+// another app has the transport role or the clock: nothing is sent then) and owner= (that app).
 #include <ableton/Link.hpp>
 
 #include <fcntl.h>
@@ -134,14 +134,7 @@ int main(int argc, char** argv) {
 
     s4midi::Injector inject;
     s4midi::Tap tap;
-    s4midi::ClockOwner owner;
-    std::atomic<bool> blocked{true};  // no clock is sent until this program owns it
-    auto claim = [&] {
-        if (linkBridgeActive()) owner.release();
-        const bool now = linkBridgeActive() || !owner.acquire();
-        if (blocked.exchange(now) != now) std::printf(now ? "clock: another program owns it\n" : "clock: owned\n"), std::fflush(stdout);
-    };
-    claim();
+    std::atomic<bool> blocked{true};  // no clock is sent until this program has the transport role
     // The S-4's Play button starts it at once, wherever the session's bar is, and often with a two-beat count-in of its
     // own. So Link Clock claims the button from the input service while the S-4 is stopped, and `pending` starts it on
     // the next bar line. Without the service (or the S-4 app's hook) the S-4 starts by itself: then it is stopped right
@@ -254,6 +247,28 @@ int main(int argc, char** argv) {
     double topTempo = 0;      // to notice a tempo drop, and when it was
     uint64_t droppedAt = 0;
     bool claimed = false, asked = false, follows = true, passOn = false;
+    // The transport role, from the input service: the S-4's clock and its Play button, both or neither. Without the
+    // service, or with one older than Launcher 1.5.5, the clock alone is claimed directly (ClockOwner); the service
+    // takes that over when it is back, so the clock goes on.
+    enum Role { Asked, Granted, Refused, None } role = None;
+    s4midi::ClockOwner owner;
+    std::string other;              // who has the role instead
+    auto lostService = Clock::time_point{};
+    auto haveClock = [&] {
+        if (input.fd() >= 0 && role == Granted) return true;
+        if (input.fd() >= 0 && role == Asked) return !blocked;  // the answer comes at once
+        if (input.fd() >= 0 && role == Refused) return owner.release(), false;
+        if (linkBridgeActive()) return owner.release(), other = "link", false;
+        if (owner.acquire()) return true;
+        other = "another app";
+        // A service that is going away may hold the claim a moment longer
+        return !blocked && Clock::now() - lostService < std::chrono::seconds(1);
+    };
+    auto claim = [&] {
+        const bool now = !haveClock();
+        if (!now) other.clear();
+        if (blocked.exchange(now) != now) std::printf(now ? "transport: %s has it\n" : "transport: ours\n", other.c_str()), std::fflush(stdout);
+    };
     auto askAgain = Clock::now(), letGo = Clock::time_point{};
     // Play was pressed while the S-4 was stopped: start on the next bar line, or, pressed again before that, don't.
     auto playPressed = [&] {
@@ -325,9 +340,17 @@ int main(int argc, char** argv) {
         const auto now = Clock::now();
         bool fresh = false, changed = false;
         if (!input.connect(&fresh)) claimed = asked = s4Front = false;
-        if (fresh) claimed = asked = s4Front = false, held.clear(), input.send("watch");
+        if (fresh) {
+            claimed = asked = s4Front = false;
+            held.clear();
+            input.send("watch");
+            role = input.send("transport") ? Asked : None;
+        }
         for (std::string l; input.receive(l);) {
             if (l == "ok 1") claimed = asked;
+            else if (l == "ok transport") role = Granted;
+            else if (l.rfind("busy transport ", 0) == 0 || l.rfind("lost transport ", 0) == 0) role = Refused, other = l.substr(15);
+            else if (l.rfind("error unknown command", 0) == 0 || l.rfind("error transport", 0) == 0) role = None;
             else if (l.rfind("front ", 0) == 0) s4Front = l == "front S4";
             else if (const size_t to = l.find(" to="); to != std::string::npos) {  // a watched button
                 const bool down = l.rfind("down ", 0) == 0;
@@ -364,6 +387,8 @@ int main(int argc, char** argv) {
                 }
             }
         }
+        if (input.fd() < 0 && role != None) role = None, lostService = now;
+        claim();
         const bool synced = settings.synced(&changed);
         if (changed) follows = true;
         const bool use = synced && !settings.sends() && s4Front && light.ok();
@@ -398,7 +423,7 @@ int main(int argc, char** argv) {
             char tempo[32];
             std::snprintf(tempo, sizeof tempo, "%.1f", st.tempo());
             f << "peers=" << link.numPeers() << "\ntempo=" << tempo << "\nplaying=" << (st.isPlaying() ? 1 : 0)
-              << "\nblocked=" << (blocked ? 1 : 0) << "\nhub=" << (delivering ? 1 : 0) << "\ns4out=" << outClock << "\nplay=" << (claimed ? 1 : 0) << "\nfollow=" << (follow ? 1 : 0) << "\n";
+              << "\nblocked=" << (blocked ? 1 : 0) << "\nowner=" << other << "\nhub=" << (delivering ? 1 : 0) << "\ns4out=" << outClock << "\nplay=" << (claimed ? 1 : 0) << "\nfollow=" << (follow ? 1 : 0) << "\n";
         }
         std::rename(tmp.c_str(), statusPath.c_str());
     };
@@ -409,7 +434,6 @@ int main(int argc, char** argv) {
         }
         if (Clock::now() - lastCheck > std::chrono::seconds(1)) {
             lastCheck = Clock::now();
-            claim();
             const std::string k = networkKey();
             if (k != net) net = k, netChanged = Clock::now(), rejoinPending = true;
             if (rejoinPending && !net.empty() && Clock::now() - netChanged > std::chrono::seconds(5)) {

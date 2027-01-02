@@ -2,7 +2,7 @@
 # === LAUNCHER APP ===
 # id: link-clock
 # name: Link Clock
-# version: 0.3.2
+# version: 0.3.3
 # description: Ableton Link over Wi-Fi: the S-4 follows the tempo and start/stop of Link apps on the same network.
 # exec: ./link-clock-ui
 # mode: foreground

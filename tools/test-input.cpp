@@ -1,7 +1,9 @@
 // Tests the input service with a made-up panel, off the S-4 (uses /dev/shm/s4-input and @s4-input: run it in a container):
 // (named S4, like the S-4 app, because claims can name the program in front)
 //   toolchain/dbuild sh -c 'g++ -std=c++20 -Ilib -o build/S4 tools/test-input.cpp -lpthread && build/S4 build/launcher/s4-input'
+#include <fcntl.h>
 #include <signal.h>
+#include <sys/file.h>
 #include <sys/prctl.h>
 #include <sys/wait.h>
 
@@ -300,14 +302,14 @@ int main(int, char** argv) {
         f.send("follow"), ms(100);
         auto v = drain(f);
         check("follow: everything at once", has(v, "ok follow") && has(v, "state tempo 120.0") && has(v, "state playing no") && has(v, "state page FILTER") &&
-                                                has(v, "state track 2") && has(v, "state clock -") && has(v, "claimed PLAY+TURN_P1 with=MOD front=S4 by My App"));
+                                                has(v, "state track 2") && has(v, "state clock -") && has(v, "state transport -") && has(v, "claimed PLAY+TURN_P1 with=MOD front=S4 by My App"));
         ms(400);
         check("nothing while nothing changes", drain(f).empty());
         state("121.5 yes FILTER 2");
         v = drain(f);
         check("only what changed", v.size() == 2 && has(v, "state tempo 121.5") && has(v, "state playing yes"));
         g.connect(), g.send("follow"), ms(60);
-        check("a second one gets everything, the first nothing", count(drain(g), "state ") == 5 && drain(f).empty());
+        check("a second one gets everything, the first nothing", count(drain(g), "state ") == 6 && drain(f).empty());
         a.send("claim 2 TURN_SELECT any"), ms(40);
         check("a new claim", has(drain(f), "claimed TURN_SELECT any by My App"));
         a.close(), ms(60);
@@ -329,6 +331,95 @@ int main(int, char** argv) {
         gPause = false, ms(400);
         check("back: known again", has(drain(f), "state tempo 121.5"));
         f.close(), g.close(), ms(40);
+    }
+    {   // the transport role: clock and Play, both or neither
+        const char* const file = "/tmp/s4midi-clock-owner";
+        const char* const bridge = "/tmp/s4-link.clock-owner";
+        auto owner = [&] {
+            int pid = 0;
+            if (FILE* f = std::fopen(file, "r")) (void)!std::fscanf(f, "%d", &pid), std::fclose(f);
+            return pid;
+        };
+        auto lockFree = [&] {
+            const int fd = ::open("/tmp/s4midi-clock-owner.lock", O_RDWR | O_CREAT, 0600);
+            const bool free = flock(fd, LOCK_EX | LOCK_NB) == 0;
+            ::close(fd);
+            return free;
+        };
+        const int me = int(getpid());
+        s4input::Client a("A"), b("B"), c("C"), w("W");
+        for (auto* x : {&a, &b, &c, &w}) x->connect();
+        ms(40), drain(a), drain(b), drain(c), drain(w);
+        w.send("follow"), ms(60), drain(w);
+        b.send("claim 1 PLAY front=S4"), drain(b);
+        a.send("transport");
+        check("refused while another app has Play", has(drain(a), "busy transport B") && owner() == 0 && lockFree());
+        ms(600);
+        check("... said once", drain(a).empty());
+        b.send("release 1"), ms(300);
+        check("granted when Play is free", has(drain(a), "ok transport") && owner() == me && !lockFree());
+        auto v = drain(w);
+        check("followers see it", has(v, "state transport A") && has(v, "state clock S4"));
+        a.send("transport");
+        check("asking again", has(drain(a), "ok transport"));
+        b.send("claim 1 PLAY front=S4"), b.send("claim 2 PLAY any"), b.send("claim 3 PLAY");
+        v = drain(b);
+        check("Play goes with it", has(v, "busy 1 PLAY A") && has(v, "busy 2 PLAY A") && has(v, "busy 3 PLAY A"));
+        b.send("claim 1 PLAY with=MOD front=S4"), b.send("claim 2 PLAY front=launcher");
+        v = drain(b);
+        check("... but not MOD + PLAY, nor other programs", has(v, "ok 1") && has(v, "ok 2"));
+        b.send("release 1"), b.send("release 2"), drain(b);
+        check("the role alone leaves Play to the S-4 app", tap(play) == play);
+        a.send("claim 1 PLAY front=S4"), drain(a);
+        check("its holder can claim Play", tap(play) == 0 && has(drain(a), "down PLAY claim=1"));
+        b.send("hold PLAY"), ms(60), b.send("hold -"), ms(40);
+        check("Play sent by another app goes to the holder", has(drain(a), "down PLAY claim=1 from=B"));
+        drain(b);
+        c.send("transport"), ms(20), b.send("transport");
+        check("others wait", has(drain(c), "busy transport A") && has(drain(b), "busy transport A"));
+        w.send("status");
+        check("status", has(drain(w), "transport by A"));
+        a.send("release transport");
+        check("given up, but it still claims Play", has(drain(a), "ok release transport") && drain(c).empty() && owner() == 0 && lockFree());
+        a.send("release 1"), ms(300);
+        check("the first in the queue gets it", has(drain(c), "ok transport") && owner() == me);
+        check("the next is told who has it now", has(drain(b), "busy transport C"));
+        c.close(), ms(300);
+        check("holder gone: the next gets it", has(drain(b), "ok transport") && owner() == me && !lockFree());
+        auto bridgeSyncs = [&] {
+            timespec t;
+            clock_gettime(CLOCK_MONOTONIC, &t);
+            if (FILE* f = std::fopen(bridge, "w")) std::fprintf(f, "%d %lld\n", me, (long long)t.tv_sec * 1000000 + t.tv_nsec / 1000), std::fclose(f);
+        };
+        bridgeSyncs(), ms(350);
+        check("LINK AUDIO BRIDGE comes first", has(drain(b), "lost transport S4") && owner() == 0 && lockFree());
+        ms(3400);
+        check("... and it comes back after", has(drain(b), "ok transport") && owner() == me);
+        std::remove(bridge);
+        b.send("release transport"), drain(b);
+        // Apps that claim the clock without the service, as before the role existed
+        int lock = ::open("/tmp/s4midi-clock-owner.lock", O_RDWR | O_CREAT, 0600);
+        auto direct = [&](int pid) {
+            if (FILE* f = std::fopen(file, "w")) std::fprintf(f, "%d\n", pid), std::fclose(f);
+        };
+        flock(lock, LOCK_EX), direct(d);
+        a.send("transport");
+        check("refused while a program has the clock by itself", has(drain(a), "busy transport s4-input") && owner() == d);
+        direct(me), ms(300);
+        check("its own claim counts as its own", has(drain(a), "ok transport") && owner() == me);
+        std::remove(file), flock(lock, LOCK_UN), ms(300);
+        check("... and the service takes it over", owner() == me && !lockFree());
+        kill(d, SIGTERM), waitpid(d, nullptr, 0);
+        check("service gone: the clock stays, and can be claimed", owner() == me && flock(lock, LOCK_EX | LOCK_NB) == 0);
+        ::close(lock);
+        d = startDaemon(argv[1]);
+        std::string l;
+        while (a.receive(l)) {}
+        ms(1100);
+        a.connect(), a.send("transport");
+        check("a new service", has(drain(a), "ok transport") && owner() == me);
+        a.close(), ms(300);
+        check("all released", owner() == 0 && lockFree());
     }
     {
         s4input::Client w("w");

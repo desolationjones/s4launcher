@@ -7,6 +7,7 @@
 //   s4-input state                              what the S-4 app shows and does now
 //   s4-input follow                             the same, and every change until Ctrl-C
 //   s4-input turn KNOB AMOUNT [below] [fast]    turn SELECT or P1..P8: 1 = one click, or one step in the S-4 app
+//   s4-input transport                          hold the transport role until Ctrl-C (testing)
 //   s4-input claim CONTROL[+...] [any|with=BUTTON[+...]] [front=NAME]   hold a claim and print what it gets (testing)
 //
 // Protocol (docs/app-format.md): text lines over the abstract SOCK_SEQPACKET socket @s4-input. Closing the connection
@@ -14,6 +15,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <sys/eventfd.h>
+#include <sys/file.h>
 
 #include <algorithm>
 #include <cmath>
@@ -65,6 +67,29 @@ constexpr uint64_t kPresses = (1ull << kControls) - 1;
 constexpr uint16_t kPlay = 12;
 static_assert(std::string_view(kNames[kPlay]) == "PLAY");
 
+// A claim on Play alone in the S-4 app, which goes with the transport role. Combinations (MOD + PLAY) don't.
+bool takesPlay(const Claim& k) {
+    return (k.controls >> kPlay & 1) && (k.any || !k.with) && (!k.front[0] || std::strcmp(k.front, "S4") == 0);
+}
+
+// Who drives the S-4 app's clock, as the MIDI hub sees it (Splice.cpp, S4MidiClient.h)
+constexpr const char* kClockFile = "/tmp/s4midi-clock-owner";
+int clockFilePid() {
+    int pid = 0;
+    return std::ifstream(kClockFile) >> pid && pid > 0 ? pid : 0;
+}
+int linkBridgePid() {  // LINK AUDIO BRIDGE claims the clock in a file of its own, rewritten while it syncs
+    uint64_t pid = 0, us = 0;
+    if (!(std::ifstream("/tmp/s4-link.clock-owner") >> pid >> us)) return 0;
+    const uint64_t now = nowMs();
+    return us / 1000 <= now && now - us / 1000 <= 3000 ? int(pid) : 0;
+}
+std::string programName(int pid) {  // "" if it is gone
+    std::string name;
+    if (pid > 0) std::getline(std::ifstream("/proc/" + std::to_string(pid) + "/comm"), name);
+    return name;
+}
+
 struct ClientClaim {
     int number;
     Claim c;
@@ -77,6 +102,8 @@ struct Conn {
     std::vector<ClientClaim> claims;
     Source top{}, below{};
     bool dead = false, told = false;
+    uint32_t wants = 0;      // the transport role: its place in the queue, 0 = doesn't want it
+    std::string refused;     // who it was last told has the role
 };
 
 class Daemon {
@@ -151,6 +178,7 @@ public:
                     ++i;
                     continue;
                 }
+                if (holder_ == conns_[i].get()) freeTransport();
                 for (Source s : {conns_[i]->top, conns_[i]->below}) {
                     s.held = 0;
                     if (s.turned) retired_.push_back({s, nowMs() + 200});
@@ -161,8 +189,10 @@ public:
             }
             if (std::erase_if(retired_, [](const Retired& r) { return nowMs() >= r.until; })) gone = true;
             if (gone) publish();
+            transport();
             follow();
         }
+        // The clock file stays: its owner goes on and claims the clock itself until there is a service again
         conns_.clear();
         publish();
         st(h_->daemonMs, uint64_t(0));
@@ -258,6 +288,7 @@ private:
                 if (both && sameFront && (k.any || x.c.any || k.with == x.c.with))
                     return "busy " + n + " " + controlNames(both) + " " + o->name;
             }
+        if (holder_ && holder_ != &c && takesPlay(k)) return "busy " + n + " PLAY " + holder_->name;
         if (total >= kMaxClaims) return "error " + n + " too many claims";
         std::erase_if(c.claims, [&](const ClientClaim& x) { return x.number == number; });
         k.id = nextId();
@@ -266,23 +297,71 @@ private:
         publish();
         return "ok " + n;
     }
+    // --- The transport role: the S-4 app's clock and its Play button, both or neither, for one app at a time. The service
+    // claims the clock for the app, in the way apps without the role do it, so neither kind gets in the other's way.
+    bool lockClock(uint32_t pid) {
+        if (lock_ < 0) lock_ = ::open((std::string(kClockFile) + ".lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        if (lock_ < 0 || flock(lock_, LOCK_EX | LOCK_NB) != 0) return false;
+        const std::string tmp = std::string(kClockFile) + ".tmp";
+        std::ofstream f(tmp);
+        f << pid << "\n";
+        f.close();
+        locked_ = f && std::rename(tmp.c_str(), kClockFile) == 0;
+        if (!locked_) flock(lock_, LOCK_UN);
+        return locked_;
+    }
+    void freeTransport() {
+        if (locked_) {
+            if (clockFilePid() == int(holder_->pid)) std::remove(kClockFile);
+            flock(lock_, LOCK_UN);
+        }
+        locked_ = false;
+        holder_ = nullptr;
+    }
+    std::string takeTransport(Conn& c) {  // "" if it has it now, or who is in the way
+        if (holder_) return holder_->name;
+        for (auto& o : conns_)
+            for (auto& k : o->claims)
+                if (o.get() != &c && !o->dead && takesPlay(k.c)) return o->name;
+        if (const std::string n = programName(linkBridgePid()); !n.empty()) return n;
+        // It may have the clock already, by itself: from before the service ran
+        if (!lockClock(c.pid) && clockFilePid() != int(c.pid)) {
+            const std::string n = programName(clockFilePid());
+            return n.empty() ? "another program" : n;
+        }
+        holder_ = &c;
+        return "";
+    }
+    void transport() {
+        if (holder_) {
+            if (const std::string n = programName(linkBridgePid()); !n.empty()) {  // it can't be refused, so make way
+                Conn& c = *holder_;
+                freeTransport();
+                c.refused = n;
+                say(c, "lost transport " + n);
+            } else if (!locked_) {
+                lockClock(holder_->pid);  // the app has let go of its own claim
+            }
+        }
+        std::vector<Conn*> queue;
+        for (auto& c : conns_)
+            if (c->wants && !c->dead && c.get() != holder_) queue.push_back(c.get());
+        std::sort(queue.begin(), queue.end(), [](const Conn* a, const Conn* b) { return a->wants < b->wants; });
+        for (Conn* c : queue) {
+            const std::string who = takeTransport(*c);
+            if (who.empty()) say(*c, "ok transport");
+            else if (who != c->refused) say(*c, "busy transport " + who);
+            c->refused = who;
+        }
+    }
     // --- "follow": what the S-4 app does, and who has the clock and the controls
     static std::string describe(const Claim& k) {
         return controlNames(k.controls) + (k.any ? " any" : k.with ? " with=" + controlNames(k.with) : " alone") +
                (k.front[0] ? " front=" + std::string(k.front) : "");
     }
-    // The program that has the S-4 app's clock: its claim on the MIDI hub, or LINK AUDIO BRIDGE's own (S4MidiClient.h)
-    static std::string clockOwner() {
-        for (const char* path : {"/tmp/s4midi-clock-owner", "/tmp/s4-link.clock-owner"}) {
-            struct stat s {};
-            timespec now;
-            clock_gettime(CLOCK_REALTIME, &now);
-            long pid = 0;
-            std::string name;
-            if (stat(path, &s) != 0 || !(std::ifstream(path) >> pid) || pid <= 0) continue;
-            if (path[7] == '-' && now.tv_sec - s.st_mtim.tv_sec > 5) continue;  // rewritten while it syncs
-            if (std::getline(std::ifstream("/proc/" + std::to_string(pid) + "/comm"), name) && !name.empty()) return name;
-        }
+    static std::string clockOwner() {  // the program that has the S-4 app's clock
+        for (const int pid : {clockFilePid(), linkBridgePid()})
+            if (const std::string name = programName(pid); !name.empty()) return name;
         return "-";
     }
     void follow() {
@@ -294,7 +373,7 @@ private:
         }
         const s4status::State s = front_ == "S4" ? s4_->state() : s4status::State{};
         const std::vector<std::string> now = {"tempo " + s.tempo, "playing " + s.playing, "page " + s.page, "track " + s.track,
-                                              "clock " + clockOwner()};
+                                              "clock " + clockOwner(), "transport " + (holder_ ? holder_->name : "-")};
         std::vector<std::string> claims, lines;
         for (auto& c : conns_)
             for (auto& k : c->claims) claims.push_back(describe(k.c) + " by " + c->name);
@@ -343,6 +422,20 @@ private:
                 c.follow = true;
                 c.told = false;
                 say(c, "ok follow");
+            } else if (cmd == "transport") {
+                if (holder_ == &c) {
+                    say(c, "ok transport");
+                } else if (!c.pid) {
+                    say(c, "error transport unknown process");
+                } else {
+                    if (!c.wants) c.wants = ++place_;
+                    c.refused.clear();
+                    transport();
+                }
+            } else if (cmd == "release" && in.str().find(" transport") != std::string::npos) {
+                c.wants = 0;
+                if (holder_ == &c) freeTransport();
+                say(c, "ok release transport");
             } else if (cmd == "claim" || cmd == "release") {
                 int number = 0;
                 if (!(in >> number)) {
@@ -401,6 +494,7 @@ private:
                 }
             } else if (cmd == "status") {
                 say(c, "front " + frontName());
+                if (holder_) say(c, "transport by " + holder_->name);
                 for (auto& o : conns_) {
                     for (auto& k : o->claims)
                         say(c, "claim " + describe(k.c) + " by " + o->name);
@@ -423,6 +517,10 @@ private:
     uint32_t nextId_ = 1, seen_ = 0;
     std::string front_ = "none";
     s4status::Follower* s4_ = nullptr;
+    Conn* holder_ = nullptr;  // has the transport role
+    int lock_ = -1;           // the clock's lock file; `locked_` while the service holds it for `holder_`
+    bool locked_ = false;
+    uint32_t place_ = 0;
     std::vector<std::string> told_, toldClaims_;  // what those who follow know
 };
 
@@ -480,8 +578,8 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "cannot write %s (install Hotkeys and Encoders first)\n", s4feel::kConfPath);
         return 1;
     }
-    if (cmd != "status" && cmd != "press" && cmd != "watch" && cmd != "claim" && cmd != "turn" && cmd != "follow" && cmd != "state") {
-        std::fprintf(stderr, "usage: s4-input status | state | follow | press BUTTON[+BUTTON...] [MS] [below] | turn KNOB AMOUNT [below] [fast] | watch | claim CONTROL[+...] [any|with=...] [front=NAME] | feel ... | daemon\n"
+    if (cmd != "status" && cmd != "press" && cmd != "watch" && cmd != "claim" && cmd != "turn" && cmd != "follow" && cmd != "state" && cmd != "transport") {
+        std::fprintf(stderr, "usage: s4-input status | state | follow | press BUTTON[+BUTTON...] [MS] [below] | turn KNOB AMOUNT [below] [fast] | watch | claim CONTROL[+...] [any|with=...] [front=NAME] | transport | feel ... | daemon\n"
                              "  KNOB: SELECT, P1..P8   CONTROL: a button, or TURN_SELECT, TURN_P1..TURN_P8\n");
         return 2;
     }
@@ -537,7 +635,7 @@ int main(int argc, char** argv) {
         std::map<std::string, std::string> v;
         bool ok = false, s4 = true;
         const uint64_t end = nowMs() + 1500;
-        while (s4 && nowMs() < end && (v.size() < 5 || v["tempo"] == "-" || v["playing"] == "-" || v["page"] == "-"))
+        while (s4 && nowMs() < end && (v.size() < 6 || v["tempo"] == "-" || v["playing"] == "-" || v["page"] == "-"))
             lines(c, 100, [&](const std::string& l) {
                 if (l.rfind("front ", 0) == 0) v["front"] = l.substr(6), s4 = l == "front S4";
                 if (l == "ok follow") ok = true;
@@ -545,10 +643,10 @@ int main(int argc, char** argv) {
                 return false;
             });
         if (!ok) return 1;
-        for (const char* k : {"front", "tempo", "playing", "page", "track", "clock"}) std::printf("%s %s\n", k, v[k].empty() ? "-" : v[k].c_str());
+        for (const char* k : {"front", "tempo", "playing", "page", "track", "clock", "transport"}) std::printf("%s %s\n", k, v[k].empty() ? "-" : v[k].c_str());
         return 0;
     }
-    std::string req = cmd == "follow" ? "follow" : cmd == "watch" ? "watch" : "claim 1";
+    std::string req = cmd == "follow" ? "follow" : cmd == "watch" ? "watch" : cmd == "transport" ? "transport" : "claim 1";
     for (int i = 2; i < argc; ++i) req += std::string(" ") + argv[i];
     c.send(req);
     lines(c, -1, [&](const std::string& l) {

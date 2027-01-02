@@ -136,7 +136,8 @@ into your app; it implements all of this. Requires MIDI Routing 1.1.2 or later (
   inputs and from every other sender to `@s4-midi-inject` (it knows the sender's pid), so the S-4 app follows only
   you. A stale file (the process is gone) is ignored. One owner at a time: hold an
   exclusive `flock` on `/tmp/s4midi-clock-owner.lock` while you own it, and if you can't get the lock, tell the user
-  which app syncs the S-4 instead of sending (`ClockOwner` in the header does the locking).
+  which app syncs the S-4 instead of sending (`ClockOwner` in the header does the locking). From Launcher 1.5.5, ask
+  for [the transport role](#the-transport-role) instead: it does this for you, together with the Play button.
 
 ## Buttons and knobs of the front panel
 
@@ -165,7 +166,8 @@ claims and lets go of the buttons you hold. If the service restarts, connect aga
 | `hold BUTTONS [below]` | Hold these buttons down until the next `hold`; `hold -` lets go. They add to the panel and to other apps' presses. Your own presses don't match your own claims. `below` goes past claims to the app in front (not past an open prompt), to pass on a press you claimed |
 | `turn KNOB AMOUNT [below] [fast]` | Turn a knob (Launcher 1.5.3; see below) |
 | `follow` | What the S-4 app shows and does, now and at every change (Launcher 1.5.4; see below) |
-| `status` | The program in front, all claims and held buttons, then `end` |
+| `transport`, `release transport` | The S-4 app's clock and its Play button together (Launcher 1.5.5; see below) |
+| `status` | The program in front, who has the transport role, all claims and held buttons, then `end` |
 
 `BUTTONS` are names joined with `+`: `PROJECT CONFIG MOD TRIANGLE SQUARE HEXAGON CIRCLE MATERIAL GRANULAR FILTER COLOR
 SPACE PLAY COPY CLEAR CTRL TRACK SCENE MIX PERFORM TEMP`, and `SELECT P1 … P8` for pressing a knob.
@@ -195,11 +197,37 @@ and from then on a line whenever one changes. It is read-only: following claims 
 | `state page FILTER` | The page, by the name of its button (without `TEMP` and `CTRL`). A menu or browser opened from a page counts as that page |
 | `state track 1` | The track last shown: `MIX`, `SCENE` and menus don't show one |
 | `state clock link-clock` | The program that drives the S-4 app's clock through the MIDI hub, or `-` |
+| `state transport Link Clock` | The app that has the transport role, or `-` (Launcher 1.5.5) |
 | `claimed BUTTONS … by APP`, `released BUTTONS … by APP` | Who has which controls, in the form `status` uses |
 
 - `-` means unknown: the S-4 app isn't in front, hasn't shown it yet, or looks different (another OS version or theme). Be
   ready for it at any time, and ignore `state` lines you don't know.
 - It costs about 1% of one core while anyone follows, and nothing otherwise: close the connection when you don't need it.
+
+### The transport role
+
+An app that syncs the S-4 app to something needs both its clock and its Play button. From Launcher 1.5.5 it asks for them
+with one line, `transport`, and gets both or neither. One app has the role at a time. An older service answers
+`error unknown command`; claim the clock directly then ("Owning the clock" above).
+
+| You get | |
+|---|---|
+| `ok transport` | You have the role, until you send `release transport` or disconnect |
+| `busy transport APP` | `APP` has the role, the clock or the Play button. You are in the queue: `ok transport` follows when all of it is free, and another `busy transport` if the name changes. `release transport` leaves the queue |
+| `lost transport APP` | `APP` took the clock without asking (LINK AUDIO BRIDGE does). Stop sending; you are in the queue again |
+
+While you have it:
+- **Clock:** the MIDI hub takes clock, start, continue and stop only from your process. Send them to `@s4-midi-inject` from
+  the process that is connected to the service. The hub re-reads the owner every 250 ms.
+- **Play:** nobody else can claim `PLAY` on its own in the S-4 app; they get `busy N PLAY` and your app's name. The press still
+  goes to the S-4 app until you claim it (`claim N PLAY front=S4`), so claim it only while you need it. Combinations such
+  as `PLAY with=MOD` stay free for all.
+- **Play from other apps:** a remote control or gamepad sends `hold PLAY`, and it reaches your claim like a press on the
+  panel. It doesn't need the role.
+
+Release your claim on `PLAY` along with the role, or the next app keeps waiting for the button. If the service goes away, the
+S-4 app keeps following your process. Claim the clock directly meanwhile (`ClockOwner`), connect again and repeat
+`transport`: a clock you already own counts as yours. `apps/link-clock/src/link-clock.cpp` does all this.
 
 Rules for claims:
 - Claim as little as possible: name the program (`front=S4`), leave out `any`, and release the claim whenever your
@@ -215,10 +243,11 @@ From a shell or for testing (`/opt/launcher/bin/s4-input`):
 ```sh
 s4-input status                      # who is in front, and who claims what
 s4-input watch                       # print presses
-s4-input state                       # tempo, playing, page, track, clock: once
+s4-input state                       # tempo, playing, page, track, clock, transport: once
 s4-input follow                      # the same, and every change
 s4-input press PROJECT+CONFIG 100    # press buttons for 100 ms
 s4-input claim PLAY front=S4         # hold a claim and print its presses, until Ctrl-C
+s4-input transport                   # hold the transport role (or wait for it), until Ctrl-C
 s4-input turn P1 -20 fast            # turn a knob
 s4-input claim TURN_P8 front=S4      # take a knob and print its turns
 ```

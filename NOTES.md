@@ -51,7 +51,7 @@ Internals of the smaller apps:
   first connection, and on `wifi.sh apply`) sets the firmware's own band (`WLC_SET_BAND` through brcmfmac's nl80211
   vendor command, `s4-regdom band`) while any saved network is limited (1.2.1). It is one setting for all networks.
   Turning off firmware roaming (`roam_off`) isn't enough: the first join still chose 5 GHz.
-- **Link Clock** (`apps/link-clock`, 0.3.0, `wip/midi-hub`): `link-clock` joins an Ableton Link session and drives the
+- **Link Clock** (`apps/link-clock`, 0.3.3, `wip/midi-hub`): `link-clock` joins an Ableton Link session and drives the
   S-4 app's clock through the MIDI hub (`S4MidiClient.h`): it owns the clock, sends 24 PPQN `F8` on Link's timeline
   (also while stopped, so the tempo shows), Start on a bar line of the session and Stop from Link's start/stop sync;
   with "follow" the S-4's own Start/Stop (from the output tap) starts/stops the session. It links Link (GPL-2.0+, so
@@ -300,6 +300,19 @@ taken), and it stays when the Launcher ends. It is the only writer of the claims
 - With an external clock the S-4 itself shows odd values for a moment (4.8 at first), and they are passed on.
 - Measured: page, track and start within 0.1 to 0.35 s, stop 0.3 s after a press of Play; 0.9% of a core.
 - `tools/test-status.cpp` checks the readers, also with pictures from the S-4; `tools/test-input.cpp` the protocol.
+
+### The transport role
+
+`transport` (1.5.5) gives one app the S-4 app's clock and the right to claim Play. `s4-input daemon` claims the clock for
+it the way `ClockOwner` does (the lock file, and the app's pid in `/tmp/s4midi-clock-owner`), so the MIDI hub didn't have
+to change, and apps that claim the clock directly still exclude each other with those that use the role.
+- It is refused while another app claims Play alone in the S-4 app, or any program has the clock. Those refused are asked
+  again every 250 ms at most, in the order they came.
+- When the service ends it leaves the clock file in place. The lock goes with the process, so the app can take it directly
+  and the clock goes on. If the app has the lock when it asks for the role again, that counts as its own.
+- LINK AUDIO BRIDGE's claim (`/tmp/s4-link.clock-owner`) can't be refused, so the holder loses the role while it is fresh.
+- Link Clock asks for the role as long as it runs and falls back to `ClockOwner` without the service or with an older one. If
+  another app only claimed Play, it used to send clock anyway; now it waits, and its screen names that app.
 
 ## Hotkeys
 

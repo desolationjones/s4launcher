@@ -137,9 +137,10 @@ private:
         Font& f = scr_.font;
         c.clear(kBg);
         const bool hub = st("hub") != "0";
+        const bool waiting = running_ && st("blocked") == "1" && !st("owner").empty();
         const std::string peers = st("peers").empty() ? "0" : st("peers");
-        std::string right = busy_ ? "..." : !running_ ? "off" : peers == "0" ? "on, no peers" : "on, " + peers + (peers == "1" ? " peer" : " peers");
-        uint32_t rc = busy_ || !running_ ? kDim : peers == "0" || !hub ? kAmber : kGreen;
+        std::string right = busy_ ? "..." : !running_ ? "off" : waiting ? "waiting" : peers == "0" ? "on, no peers" : "on, " + peers + (peers == "1" ? " peer" : " peers");
+        uint32_t rc = busy_ || !running_ ? kDim : waiting || peers == "0" || !hub ? kAmber : kGreen;
         if (nowMs() < toastUntil_) right = toast_, rc = kFg;
         drawHeader(c, f, "Link Clock", right, rc);
         const char* titles[Count] = {"ABLETON LINK", "Link Clock", "S-4 Start/Stop starts Link"};
@@ -165,6 +166,8 @@ private:
         } else if (!running_) {
             info = {"Turn on Link Clock to sync the S-4 with Link apps on the same Wi-Fi network.",
                     "It stays on after a restart until you turn it off here."};
+        } else if (waiting) {
+            info = {"The S-4's clock and Play button are in use by: " + st("owner") + ". Link Clock sends nothing until they are free, then goes on by itself."};
         } else {
             info.push_back("Tempo " + (st("tempo").empty() ? std::string("?") : st("tempo")) + " BPM, " +
                            (st("playing") == "1" ? "playing" : "stopped") + ".");
